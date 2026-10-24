@@ -1,0 +1,20 @@
+# Render Blueprint - deploy with: Dashboard > New > Blueprint > pick your repo
+# No secrets needed up front: open the site after deploy and the setup page asks for the
+# Supabase connection and creates your admin account.
+services:
+  - type: web
+    name: trifecta-invoice
+    runtime: node
+    plan: free
+    region: singapore          # closest to Malaysia
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz  # stays healthy during first-run setup
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: JWT_SECRET        # generated automatically
+        generateValue: true
+      # After the setup page finishes, add this in Render > Environment so the connection survives restarts:
+      #   DATABASE_URL = your Supabase "Session pooler" connection string
+      # Optional: SETUP_CODE = a code of your choice for the setup page (otherwise a random one is printed in the Logs)
