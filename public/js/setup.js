@@ -9,7 +9,7 @@ function showSetup(st) {
 
   $('#root').innerHTML = `
   <div class="login-wrap"><form class="login-card setup-card" id="setupForm" novalidate>
-    <span class="brand-mark">T</span>
+    <img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy">
     <h1>Welcome to Trifecta Academy</h1>
     <p>First-time setup. This takes about two minutes.</p>
     <div class="alert-err hidden" id="setupErr"></div>
@@ -98,7 +98,7 @@ function setupDone(r, url, email, st) {
   const needEnv = !st.db_from_env && (r.is_render || !r.persisted);
   $('#root').innerHTML = `
   <div class="login-wrap"><div class="login-card setup-card">
-    <span class="brand-mark">T</span>
+    <img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy">
     <h1>Setup complete</h1>
     <p>${r.admin_created ? `Your admin account <b>${esc(email)}</b> is ready.` : 'The database already had an admin account, so no new one was created.'}</p>
     ${needEnv ? `<div class="alert-warn"><b>One more step so the connection is remembered.</b><br>

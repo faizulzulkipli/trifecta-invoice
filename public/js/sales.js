@@ -76,10 +76,10 @@ route('/dashboard', async () => {
 
 // ================================================================ sheets (printable)
 function companyBlock(s) {
-  return `<div><div class="co">${esc(s.company_name)}</div>
+  return `<div class="cobox"><img class="sheet-logo" src="/img/logo.png" alt=""><div><div class="co">${esc(s.company_name)}</div>
     ${s.reg_no ? `<div>Reg. No: ${esc(s.reg_no)}</div>` : ''}
     ${s.address ? `<div style="white-space:pre-line">${esc(s.address)}</div>` : ''}
-    ${s.phone || s.email ? `<div>${[s.phone && 'Tel: ' + esc(s.phone), s.email && esc(s.email)].filter(Boolean).join(' · ')}</div>` : ''}</div>`;
+    ${s.phone || s.email ? `<div>${[s.phone && 'Tel: ' + esc(s.phone), s.email && esc(s.email)].filter(Boolean).join(' · ')}</div>` : ''}</div></div>`;
 }
 function bankBlock(s) {
   if (!s.bank_account_no) return '';

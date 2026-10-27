@@ -202,7 +202,7 @@ function shell() {
   $('#root').innerHTML = `
   <div class="app">
     <aside class="sidebar" id="sidebar">
-      <div class="sb-brand"><span class="brand-mark">T</span><div><b>${esc((state.settings && state.settings.company_name) || 'Trifecta Academy')}</b><small>Invoice System</small></div></div>
+      <div class="sb-brand"><img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy"><div><b>${esc((state.settings && state.settings.company_name) || 'Trifecta Academy')}</b><small>Invoice System</small></div></div>
       <nav class="nav">
         ${link('#/dashboard', 'dash', 'Dashboard')}
         <h4>Sales</h4>
@@ -257,7 +257,7 @@ function changePasswordModal() {
 function showLogin(msg) {
   $('#root').innerHTML = `
   <div class="login-wrap"><form class="login-card" id="loginForm">
-    <span class="brand-mark">T</span>
+    <img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy">
     <h1>Trifecta Academy</h1><p>Sign in to the invoice system</p>
     <div class="alert-err ${msg ? '' : 'hidden'}" id="loginErr">${esc(msg || '')}</div>
     <div class="mb"><label class="fld">Email</label><input class="inp" type="email" name="email" autocomplete="username" required autofocus></div>

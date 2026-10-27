@@ -226,3 +226,13 @@ table.t .r { text-align: right; } table.t th.r { text-align: right; }
 .alert-warn { background: #fff6e0; color: #8a5a00; border: 1px solid #f0d58c; padding: 10px 12px; border-radius: 8px; margin: 12px 0; line-height: 1.5; }
 .alert-warn code, .setup-card code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; }
 @media (max-width: 520px) { .setup-card .row2 { grid-template-columns: 1fr; } }
+
+/* ---------- logo ---------- */
+.brand-logo { width: 44px; height: 44px; object-fit: contain; display: block; }
+.sb-brand .brand-logo { width: 38px; height: 38px; flex: none; }
+.setup-card .brand-logo, .login-card .brand-logo { width: 72px; height: 72px; margin: 0 auto 6px; }
+.sheet .cobox { display: flex; gap: 10px; align-items: flex-start; }
+.sheet .sheet-logo { width: 54px; height: 54px; object-fit: contain; flex: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sheet.a4 .sheet-logo { width: 68px; height: 68px; }
+.sb-brand .brand-logo { width: 40px; height: 40px; padding: 4px; background: #fff; border-radius: 10px; }
+.setup-card .brand-logo, .login-card .brand-logo { margin: 0 0 6px; }
