@@ -71,3 +71,12 @@ npm install
 npm start                # http://localhost:3000 – the setup page opens; the setup code is printed in this terminal
 ```
 The setup page saves your connection to `data/config.json` (kept out of git). `npm run db:setup` installs the tables from the command line if you prefer that.
+
+## Security notes
+
+- **Sessions are checked on every request.** Deactivating a user, changing their role or resetting their password cuts their access immediately (existing logins are signed out). Changing your own password signs out your other devices.
+- **Activity Log** (admin menu) records every sign-in, failed sign-in and every change (create / edit / delete / void) with the user, time and IP. Passwords are never stored in it.
+- **Already deployed?** Redeploy the new code. The activity table is created automatically on start. In the Supabase SQL Editor, also run the `do $$ ... $$;` block near the end of the "Row Level Security" section of `supabase/schema.sql` (it removes the public Supabase keys' access to your tables). Re-running the whole file is safe.
+- Keep your Supabase **database password**, the **Render environment** and the **setup code** private; anyone with the database password can read and change all data directly. Never put the Supabase `anon` / `service_role` keys in this app or share them.
+- Use long, unique passwords for admin accounts, give each person their own login, and give the **admin** role only to people who need Company Settings and Users.
+- Invoices cannot have negative prices, a discount larger than the subtotal, more than 100 lines, or absurd amounts.

@@ -216,7 +216,7 @@ function shell() {
         ${link('#/products', 'prod', 'Subjects &amp; Fees')}
         <h4>Insights</h4>
         ${link('#/reports/status', 'rep', 'Reports')}
-        ${admin ? `<h4>Admin</h4>${link('#/settings', 'set', 'Company Settings')}${link('#/users', 'user', 'Users')}` : ''}
+        ${admin ? `<h4>Admin</h4>${link('#/settings', 'set', 'Company Settings')}${link('#/users', 'user', 'Users')}${link('#/activity', 'rep', 'Activity Log')}` : ''}
       </nav>
       <div class="sb-foot">Malaysia time · ${esc(cur())}</div>
     </aside>
@@ -249,7 +249,11 @@ function changePasswordModal() {
     title: 'Change password',
     body: `<div class="form-grid"><div class="full"><label class="fld">Current password</label><input class="inp" type="password" name="cur" autocomplete="current-password"></div>
     <div class="full"><label class="fld">New password (min 8 characters)</label><input class="inp" type="password" name="nw" autocomplete="new-password"></div></div>`,
-    onSubmit: async (f) => { await post('/auth/change-password', { current_password: f.cur.value, new_password: f.nw.value }); toast('Password changed'); },
+    onSubmit: async (f) => {
+      const r = await post('/auth/change-password', { current_password: f.cur.value, new_password: f.nw.value });
+      if (r && r.token) { state.token = r.token; localStorage.setItem('tf_token', r.token); } // other devices are signed out
+      toast('Password changed');
+    },
   });
 }
 

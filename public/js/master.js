@@ -348,3 +348,23 @@ route('/users', async () => {
   $('#addBtn').onclick = () => userModal(null, load);
   load().catch((e) => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 }, { admin: true });
+
+// ================================================================ activity log (admin)
+route('/activity', async () => {
+  setView(`<div class="page-head"><div><h2>Activity Log</h2><div class="sub">Every change and sign-in, with who did it. Latest 300.</div></div></div>
+    <div class="card"><div id="list"><div class="empty">Loading…</div></div></div>`);
+  try {
+    const rows = await get('/audit?limit=300');
+    const what = (r) => {
+      const m = { POST: 'Created / action', PUT: 'Changed', DELETE: 'Deleted' }[r.action];
+      return esc(m || r.action) + (r.path ? ` <span class="muted">${esc(r.path.replace('/api/', ''))}</span>` : '');
+    };
+    $('#list').innerHTML = table([
+      { h: 'When', f: (r) => esc(new Date(r.at).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' })) },
+      { h: 'User', f: (r) => esc(r.user_email) },
+      { h: 'What', f: what },
+      { h: 'Result', f: (r) => (r.status >= 400 ? `<span style="color:var(--red)">${esc(r.status)}</span>` : esc(r.status || '')) },
+      { h: 'IP', f: (r) => esc(r.ip) },
+    ], rows, { empty: 'Nothing recorded yet.' });
+  } catch (e) { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}, { admin: true });

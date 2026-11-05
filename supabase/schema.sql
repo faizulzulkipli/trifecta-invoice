@@ -189,6 +189,22 @@ create index if not exists alloc_payment_idx on payment_allocations (payment_id)
 create index if not exists alloc_invoice_idx on payment_allocations (invoice_id);
 
 -- ---------------------------------------------------------------------
+-- 8b. Activity log (who did what) - written by the app, shown in Activity Log (admin)
+-- ---------------------------------------------------------------------
+create table if not exists audit_log (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  user_id    bigint,
+  user_email text,
+  action     text not null,
+  path       text,
+  status     int,
+  ip         text,
+  detail     text
+);
+create index if not exists audit_log_at_idx on audit_log (at desc);
+
+-- ---------------------------------------------------------------------
 -- 9. Functions
 -- ---------------------------------------------------------------------
 
@@ -259,6 +275,20 @@ alter table invoices            enable row level security;
 alter table invoice_items       enable row level security;
 alter table payments            enable row level security;
 alter table payment_allocations enable row level security;
+alter table audit_log           enable row level security;
+
+-- Belt and braces: Supabase's public "anon" and "authenticated" keys must never touch these tables or
+-- functions (this app does not use them). Skipped automatically on a plain PostgreSQL without those roles.
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on all tables    in schema public from anon, authenticated;
+    revoke all on all sequences in schema public from anon, authenticated;
+    revoke all on all functions in schema public from anon, authenticated;
+    alter default privileges in schema public revoke all on tables    from anon, authenticated;
+    alter default privileges in schema public revoke all on functions from anon, authenticated;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------
 -- 11. Default data (edit or delete freely after first login)

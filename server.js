@@ -10,11 +10,17 @@ const { query, tx, today, currentMonth, monthRange, addDays, addMonths, monthLab
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.disable('x-powered-by');
+app.use(express.json({ limit: '256kb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  // Only this site's own scripts may run: an injected <script> or onerror= handler is blocked by the browser.
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  if (req.path.startsWith('/api/') || req.path === '/healthz') res.setHeader('Cache-Control', 'no-store');
   next();
 });
 
@@ -36,6 +42,8 @@ const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isMonth = (s) => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const str = (v) => (v === undefined || v === null ? '' : String(v).trim());
 const num = (v, d = 0) => (v === undefined || v === null || v === '' ? d : Number(v));
+// A record id from the URL or query string: a positive whole number, otherwise a clean 400.
+const pid = (v) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 1) throw bad('Invalid id'); return n; };
 const bool = (v, d = true) => (v === undefined || v === null ? d : v === true || v === 'true' || v === 1 || v === '1');
 
 // Tiny WHERE builder: add('col = ?', value) / raw('col is null')
@@ -54,31 +62,64 @@ const METHODS = ['cash', 'bank_transfer', 'duitnow', 'online_banking', 'cheque',
 
 // ------------------------------------------------------------------ auth
 const loginAttempts = new Map();
-function loginLimiter(req, res, next) {
-  const key = req.ip;
+setInterval(() => { const now = Date.now(); for (const [k, v] of loginAttempts) if (now > v.reset) loginAttempts.delete(k); }, 10 * 60 * 1000).unref();
+function hit(key, max) {
   const now = Date.now();
   const rec = loginAttempts.get(key) || { n: 0, reset: now + 15 * 60 * 1000 };
   if (now > rec.reset) { rec.n = 0; rec.reset = now + 15 * 60 * 1000; }
-  if (rec.n >= 10) return res.status(429).json({ error: 'Too many login attempts. Try again in 15 minutes.' });
-  rec.n++;
-  loginAttempts.set(key, rec);
-  req._loginKey = key;
+  rec.n++; loginAttempts.set(key, rec);
+  return rec.n > max;
+}
+// Max 10 wrong tries per person+email and 60 per person (IP) in 15 minutes.
+function loginLimiter(req, res, next) {
+  const email = str(req.body && req.body.email).toLowerCase().slice(0, 200);
+  if (hit('ip:' + req.ip, 60) || hit('ip-email:' + req.ip + '|' + email, 10))
+    return res.status(429).json({ error: 'Too many login attempts. Try again in 15 minutes.' });
+  req._loginKey = 'ip-email:' + req.ip + '|' + email;
   next();
 }
 
-function auth(req, res, next) {
+// A token is only a claim: every request re-checks that the account is still active, still has this role and
+// still has the password the token was issued for (so deactivating, demoting or resetting a password cuts access at once).
+const pwTag = (hash) => crypto.createHash('sha256').update(String(hash)).digest('hex').slice(0, 16);
+const signToken = (u) => jwt.sign({ id: u.id, pv: pwTag(u.password_hash) }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '12h' });
+const DUMMY_HASH = bcrypt.hashSync('timing-equaliser', 10);
+
+const auth = ah(async (req, res, next) => {
   const h = req.headers.authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Not signed in' });
-  try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
-  } catch (e) {
-    res.status(401).json({ error: 'Session expired. Please sign in again.' });
-  }
-}
+  let p;
+  try { p = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }); }
+  catch (e) { return res.status(401).json({ error: 'Session expired. Please sign in again.' }); }
+  const { rows } = await query('select id,email,name,role,active,password_hash from users where id=$1', [Number(p.id)]);
+  const u = rows[0];
+  if (!u || !u.active || p.pv !== pwTag(u.password_hash)) return res.status(401).json({ error: 'Session expired. Please sign in again.' });
+  req.user = { id: u.id, email: u.email, name: u.name, role: u.role };
+  next();
+});
 const adminOnly = (req, res, next) =>
   req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' });
+
+// ---- activity log: who did what (changes only, never passwords)
+const AUDIT_SQL = `create table if not exists audit_log (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  user_id bigint, user_email text, action text not null, path text, status int, ip text, detail text);
+  create index if not exists audit_log_at_idx on audit_log (at desc);
+  alter table audit_log enable row level security;`;
+const redact = (b) => JSON.stringify(b, (k, v) => (/pass|token|secret/i.test(k) ? '***' : v)).slice(0, 2000);
+function audit(entry) {
+  return query('insert into audit_log(user_id,user_email,action,path,status,ip,detail) values($1,$2,$3,$4,$5,$6,$7)',
+    [entry.user_id || null, entry.user_email || '', entry.action, entry.path || '', entry.status || null, entry.ip || '', entry.detail || ''])
+    .catch((e) => console.warn('audit log failed:', e.message));
+}
+function auditChanges(req, res, next) {
+  if (req.method === 'GET') return next();
+  res.on('finish', () => audit({ user_id: req.user.id, user_email: req.user.email, action: req.method, path: req.originalUrl.split('?')[0],
+    status: res.statusCode, ip: req.ip, detail: redact(req.body) }));
+  next();
+}
 
 app.get('/healthz', ah(async (req, res) => {
   if (setup.state.needsSetup) return res.json({ ok: true, setup: true }); // keep Render's health check green during first-run setup
@@ -91,29 +132,36 @@ setup.register(app);
 
 app.post('/api/auth/login', loginLimiter, ah(async (req, res) => {
   const email = str(req.body.email).toLowerCase();
-  const password = str(req.body.password);
+  const password = String(req.body.password == null ? '' : req.body.password).slice(0, 200);
   const { rows } = await query('select * from users where lower(email)=$1 and active', [email]);
   const u = rows[0];
-  if (!u || !(await bcrypt.compare(password, u.password_hash))) throw new HttpError(401, 'Wrong email or password');
+  // compare even when the email is unknown so the response time does not reveal which emails exist
+  const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
+  if (!u || !ok) {
+    audit({ user_email: email.slice(0, 200), action: 'LOGIN FAILED', path: '/api/auth/login', status: 401, ip: req.ip });
+    throw new HttpError(401, 'Wrong email or password');
+  }
   loginAttempts.delete(req._loginKey);
-  const user = { id: u.id, email: u.email, name: u.name, role: u.role };
-  const token = jwt.sign(user, JWT_SECRET, { expiresIn: '12h' });
-  res.json({ token, user });
+  audit({ user_id: u.id, user_email: u.email, action: 'LOGIN', path: '/api/auth/login', status: 200, ip: req.ip });
+  res.json({ token: signToken(u), user: { id: u.id, email: u.email, name: u.name, role: u.role } });
 }));
 
 app.get('/api/auth/me', auth, (req, res) => res.json({ user: req.user }));
 
 app.post('/api/auth/change-password', auth, ah(async (req, res) => {
-  const { current_password, new_password } = req.body;
-  if (str(new_password).length < 8) throw bad('New password must be at least 8 characters');
+  const current = String(req.body.current_password == null ? '' : req.body.current_password).slice(0, 200);
+  const next = String(req.body.new_password == null ? '' : req.body.new_password).slice(0, 200);
+  if (next.length < 8) throw bad('New password must be at least 8 characters');
   const { rows } = await query('select * from users where id=$1', [req.user.id]);
-  if (!rows[0] || !(await bcrypt.compare(str(current_password), rows[0].password_hash))) throw bad('Current password is wrong');
-  await query('update users set password_hash=$1 where id=$2', [await bcrypt.hash(new_password, 10), req.user.id]);
-  res.json({ ok: true });
+  if (!rows[0] || !(await bcrypt.compare(current, rows[0].password_hash))) throw bad('Current password is wrong');
+  const hash = await bcrypt.hash(next, 10);
+  await query('update users set password_hash=$1 where id=$2', [hash, req.user.id]);
+  audit({ user_id: req.user.id, user_email: req.user.email, action: 'PASSWORD CHANGED', path: req.originalUrl, status: 200, ip: req.ip });
+  res.json({ ok: true, token: signToken({ id: req.user.id, password_hash: hash }) }); // other sessions are signed out
 }));
 
 // everything below needs login
-app.use('/api', auth);
+app.use('/api', auth, auditChanges);
 
 // ------------------------------------------------------------------ users (admin)
 app.get('/api/users', adminOnly, ah(async (req, res) => {
@@ -125,15 +173,16 @@ app.post('/api/users', adminOnly, ah(async (req, res) => {
   const name = str(req.body.name);
   const role = req.body.role === 'admin' ? 'admin' : 'staff';
   if (!email || !name) throw bad('Name and email are required');
-  if (str(req.body.password).length < 8) throw bad('Password must be at least 8 characters');
-  const hash = await bcrypt.hash(req.body.password, 10);
+  const pw = String(req.body.password == null ? '' : req.body.password).slice(0, 200);
+  if (pw.length < 8) throw bad('Password must be at least 8 characters');
+  const hash = await bcrypt.hash(pw, 10);
   const { rows } = await query(
     'insert into users(email,name,role,password_hash) values($1,$2,$3,$4) returning id,email,name,role,active',
     [email, name, role, hash]);
   res.status(201).json(rows[0]);
 }));
 app.put('/api/users/:id', adminOnly, ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   const { name, role, active, password } = req.body;
   if (id === req.user.id && active === false) throw bad('You cannot deactivate your own account');
   if (id === req.user.id && role && role !== 'admin') throw bad('You cannot remove your own admin role');
@@ -142,8 +191,9 @@ app.put('/api/users/:id', adminOnly, ah(async (req, res) => {
   if (role !== undefined) { p.push(role === 'admin' ? 'admin' : 'staff'); sets.push(`role=$${p.length}`); }
   if (active !== undefined) { p.push(bool(active)); sets.push(`active=$${p.length}`); }
   if (password) {
-    if (str(password).length < 8) throw bad('Password must be at least 8 characters');
-    p.push(await bcrypt.hash(password, 10)); sets.push(`password_hash=$${p.length}`);
+    const pw = String(password).slice(0, 200);
+    if (pw.length < 8) throw bad('Password must be at least 8 characters');
+    p.push(await bcrypt.hash(pw, 10)); sets.push(`password_hash=$${p.length}`);
   }
   if (!sets.length) throw bad('Nothing to update');
   p.push(id);
@@ -204,7 +254,7 @@ async function parentCredit(c, parentId) {
 }
 
 app.get('/api/parents/:id', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   const { rows } = await query('select * from parents where id=$1', [id]);
   if (!rows[0]) throw notFound('Parent not found');
   const students = (await query(`
@@ -223,7 +273,7 @@ app.get('/api/parents/:id', ah(async (req, res) => {
 
 app.get('/api/parents/:id/open-invoices', ah(async (req, res) => {
   const { rows } = await query(`select id,number,issue_date,due_date,period_month,total,amount_paid,balance,status
-    from invoices where parent_id=$1 and status in ('unpaid','partial') and balance>0 order by due_date, id`, [Number(req.params.id)]);
+    from invoices where parent_id=$1 and status in ('unpaid','partial') and balance>0 order by due_date, id`, [pid(req.params.id)]);
   res.json(rows);
 }));
 
@@ -248,12 +298,12 @@ app.put('/api/parents/:id', ah(async (req, res) => {
   const v = parentBody(req.body);
   const { rows } = await query(
     'update parents set name=$1,phone=$2,email=$3,address=$4,ic_no=$5,notes=$6,active=$7,updated_at=now() where id=$8 returning *',
-    [...v, Number(req.params.id)]);
+    [...v, pid(req.params.id)]);
   if (!rows[0]) throw notFound();
   res.json(rows[0]);
 }));
 app.delete('/api/parents/:id', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   const used = (await query(`select
      (select count(*) from students where parent_id=$1) s,
      (select count(*) from invoices where parent_id=$1) i,
@@ -267,7 +317,7 @@ app.delete('/api/parents/:id', ah(async (req, res) => {
 app.get('/api/students', ah(async (req, res) => {
   const q = new Q();
   if (req.query.q) q.add('(s.name ilike ? or p.name ilike ? or s.school ilike ?)', `%${req.query.q}%`);
-  if (req.query.parent_id) q.add('s.parent_id = ?', Number(req.query.parent_id));
+  if (req.query.parent_id) q.add('s.parent_id = ?', pid(req.query.parent_id));
   if (req.query.status) q.add('s.status = ?', req.query.status);
   const { rows } = await query(`
     select s.*, p.name as parent_name, p.phone as parent_phone,
@@ -278,7 +328,7 @@ app.get('/api/students', ah(async (req, res) => {
   res.json(rows);
 }));
 app.get('/api/students/:id', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   const { rows } = await query(`select s.*, p.name as parent_name from students s join parents p on p.id=s.parent_id where s.id=$1`, [id]);
   if (!rows[0]) throw notFound('Student not found');
   const enrolments = (await query(`select e.*, pr.name as product_name from enrolments e join products pr on pr.id=e.product_id
@@ -303,12 +353,12 @@ app.post('/api/students', ah(async (req, res) => {
 app.put('/api/students/:id', ah(async (req, res) => {
   const { rows } = await query(
     'update students set parent_id=$1,name=$2,school=$3,level=$4,ic_no=$5,join_date=$6,status=$7,notes=$8,updated_at=now() where id=$9 returning *',
-    [...studentBody(req.body), Number(req.params.id)]);
+    [...studentBody(req.body), pid(req.params.id)]);
   if (!rows[0]) throw notFound();
   res.json(rows[0]);
 }));
 app.delete('/api/students/:id', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   const used = (await query('select count(*) n from invoice_items where student_id=$1', [id])).rows[0].n;
   if (used) throw new HttpError(409, 'This student appears on invoices. Set the student to inactive instead of deleting.');
   await query('delete from students where id=$1', [id]);
@@ -328,7 +378,7 @@ function productBody(b) {
   const name = str(b.name);
   if (!name) throw bad('Product name is required');
   const price = num(b.price);
-  if (!(price >= 0)) throw bad('Price must be 0 or more');
+  if (!(price >= 0 && price <= 1000000)) throw bad('Price must be between 0 and 1,000,000');
   const category = ['subject', 'registration', 'material', 'exam', 'other'].includes(b.category) ? b.category : 'subject';
   return [str(b.code) || null, name, category, bool(b.recurring, category === 'subject'), round2(price), str(b.description), bool(b.active)];
 }
@@ -341,12 +391,12 @@ app.post('/api/products', ah(async (req, res) => {
 app.put('/api/products/:id', ah(async (req, res) => {
   const { rows } = await query(
     'update products set code=$1,name=$2,category=$3,recurring=$4,price=$5,description=$6,active=$7,updated_at=now() where id=$8 returning *',
-    [...productBody(req.body), Number(req.params.id)]);
+    [...productBody(req.body), pid(req.params.id)]);
   if (!rows[0]) throw notFound();
   res.json(rows[0]);
 }));
 app.delete('/api/products/:id', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   const used = (await query(`select (select count(*) from invoice_items where product_id=$1) + (select count(*) from enrolments where product_id=$1) n`, [id])).rows[0].n;
   if (used) throw new HttpError(409, 'This product is used by invoices or enrolments. Set it to inactive instead of deleting.');
   await query('delete from products where id=$1', [id]);
@@ -356,8 +406,8 @@ app.delete('/api/products/:id', ah(async (req, res) => {
 // ------------------------------------------------------------------ enrolments
 app.get('/api/enrolments', ah(async (req, res) => {
   const q = new Q();
-  if (req.query.student_id) q.add('e.student_id = ?', Number(req.query.student_id));
-  if (req.query.product_id) q.add('e.product_id = ?', Number(req.query.product_id));
+  if (req.query.student_id) q.add('e.student_id = ?', pid(req.query.student_id));
+  if (req.query.product_id) q.add('e.product_id = ?', pid(req.query.product_id));
   if (req.query.active === 'true') q.raw('e.active');
   const { rows } = await query(`
     select e.*, s.name as student_name, s.level, p.id as parent_id, p.name as parent_name, pr.name as product_name
@@ -369,7 +419,7 @@ function enrolBody(b) {
   const student_id = Number(b.student_id), product_id = Number(b.product_id);
   if (!student_id || !product_id) throw bad('Student and subject are required');
   const fee = num(b.monthly_fee);
-  if (!(fee >= 0)) throw bad('Monthly fee must be 0 or more');
+  if (!(fee >= 0 && fee <= 1000000)) throw bad('Monthly fee must be between 0 and 1,000,000');
   return [student_id, product_id, round2(fee), str(b.class_day), isDate(b.start_date) ? b.start_date : today(),
     isDate(b.end_date) ? b.end_date : null, bool(b.active)];
 }
@@ -382,25 +432,26 @@ app.post('/api/enrolments', ah(async (req, res) => {
 app.put('/api/enrolments/:id', ah(async (req, res) => {
   const { rows } = await query(
     'update enrolments set student_id=$1,product_id=$2,monthly_fee=$3,class_day=$4,start_date=$5,end_date=$6,active=$7 where id=$8 returning *',
-    [...enrolBody(req.body), Number(req.params.id)]);
+    [...enrolBody(req.body), pid(req.params.id)]);
   if (!rows[0]) throw notFound();
   res.json(rows[0]);
 }));
 app.delete('/api/enrolments/:id', ah(async (req, res) => {
-  await query('delete from enrolments where id=$1', [Number(req.params.id)]);
+  await query('delete from enrolments where id=$1', [pid(req.params.id)]);
   res.json({ ok: true });
 }));
 
 // ------------------------------------------------------------------ invoices
 function normItems(items) {
   if (!Array.isArray(items) || !items.length) throw bad('Add at least one line item');
+  if (items.length > 100) throw bad('An invoice can have at most 100 lines');
   return items.map((it) => {
     const description = str(it.description);
     if (!description) throw bad('Every line item needs a description');
     const qty = num(it.qty, 1);
     const price = num(it.unit_price, 0);
-    if (!(qty > 0)) throw bad('Quantity must be more than 0');
-    if (!Number.isFinite(price)) throw bad('Invalid price');
+    if (!(qty > 0 && qty <= 10000)) throw bad('Quantity must be more than 0 and at most 10,000');
+    if (!(price >= 0 && price <= 1000000)) throw bad('Price must be between 0 and 1,000,000');
     return {
       product_id: Number(it.product_id) || null,
       student_id: Number(it.student_id) || null,
@@ -426,6 +477,7 @@ async function createInvoice(c, d, userId) {
   if (!parent) throw bad('Please choose a parent');
   const items = normItems(d.items);
   const discount = round2(Math.max(num(d.discount), 0));
+  if (discount > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Discount cannot be more than the invoice subtotal');
   const number = (await c.query('select next_doc_no($1::text,$2::date) as n', ['invoice', issue])).rows[0].n;
   const period = d.period_month && isMonth(d.period_month.slice(0, 7)) ? d.period_month.slice(0, 7) + '-01' : null;
   const r = await c.query(
@@ -453,7 +505,7 @@ app.get('/api/invoices', ah(async (req, res) => {
   const q = new Q();
   const t = today();
   if (req.query.q) q.add('(i.number ilike ? or p.name ilike ?)', `%${req.query.q}%`);
-  if (req.query.parent_id) q.add('i.parent_id = ?', Number(req.query.parent_id));
+  if (req.query.parent_id) q.add('i.parent_id = ?', pid(req.query.parent_id));
   if (req.query.status === 'overdue') { q.add(`i.status in ('unpaid','partial') and i.due_date < ?::date`, t); }
   else if (req.query.status === 'open') q.raw(`i.status in ('unpaid','partial')`);
   else if (req.query.status) q.add('i.status = ?', req.query.status);
@@ -531,7 +583,7 @@ app.post('/api/invoices/generate-monthly', ah(async (req, res) => {
 }));
 
 app.get('/api/invoices/:id', ah(async (req, res) => {
-  const inv = await getInvoice(Number(req.params.id));
+  const inv = await getInvoice(pid(req.params.id));
   if (!inv) throw notFound('Invoice not found');
   res.json(inv);
 }));
@@ -542,7 +594,7 @@ app.post('/api/invoices', ah(async (req, res) => {
 }));
 
 app.put('/api/invoices/:id', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   await tx(async (c) => {
     const cur = (await c.query('select * from invoices where id=$1 for update', [id])).rows[0];
     if (!cur) throw notFound('Invoice not found');
@@ -552,6 +604,7 @@ app.put('/api/invoices/:id', ah(async (req, res) => {
     if (due < issue) throw bad('Due date cannot be before the issue date');
     const items = normItems(req.body.items);
     const discount = round2(Math.max(num(req.body.discount), 0));
+    if (discount > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Discount cannot be more than the invoice subtotal');
     await c.query('update invoices set issue_date=$1,due_date=$2,discount=$3,notes=$4 where id=$5',
       [issue, due, discount, str(req.body.notes), id]);
     await c.query('delete from invoice_items where invoice_id=$1', [id]);
@@ -564,7 +617,7 @@ app.put('/api/invoices/:id', ah(async (req, res) => {
 }));
 
 app.post('/api/invoices/:id/void', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   await tx(async (c) => {
     const cur = (await c.query('select * from invoices where id=$1 for update', [id])).rows[0];
     if (!cur) throw notFound('Invoice not found');
@@ -631,7 +684,7 @@ async function getPayment(id) {
 app.get('/api/payments', ah(async (req, res) => {
   const q = new Q();
   if (req.query.q) q.add('(pay.receipt_no ilike ? or p.name ilike ? or pay.reference ilike ?)', `%${req.query.q}%`);
-  if (req.query.parent_id) q.add('pay.parent_id = ?', Number(req.query.parent_id));
+  if (req.query.parent_id) q.add('pay.parent_id = ?', pid(req.query.parent_id));
   if (req.query.method) q.add('pay.method = ?', req.query.method);
   if (req.query.status) q.add('pay.status = ?', req.query.status);
   if (isDate(req.query.from)) q.add('pay.payment_date >= ?', req.query.from);
@@ -646,7 +699,7 @@ app.get('/api/payments', ah(async (req, res) => {
 }));
 
 app.get('/api/payments/:id', ah(async (req, res) => {
-  const pay = await getPayment(Number(req.params.id));
+  const pay = await getPayment(pid(req.params.id));
   if (!pay) throw notFound('Payment not found');
   res.json(pay);
 }));
@@ -656,7 +709,7 @@ app.post('/api/payments', ah(async (req, res) => {
   const parent_id = Number(b.parent_id);
   if (!parent_id) throw bad('Please choose a parent');
   const amount = round2(num(b.amount));
-  if (!(amount > 0)) throw bad('Amount must be more than 0');
+  if (!(amount > 0 && amount <= 10000000)) throw bad('Amount must be more than 0 and at most 10,000,000');
   const method = METHODS.includes(b.method) ? b.method : 'cash';
   const date = isDate(b.payment_date) ? b.payment_date : today();
   const id = await tx(async (c) => {
@@ -677,7 +730,7 @@ app.post('/api/payments', ah(async (req, res) => {
 
 // Apply leftover (advance) money of an existing payment to invoices
 app.post('/api/payments/:id/allocate', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   await tx(async (c) => {
     const pay = (await c.query('select * from payments where id=$1 for update', [id])).rows[0];
     if (!pay) throw notFound('Payment not found');
@@ -693,7 +746,7 @@ app.post('/api/payments/:id/allocate', ah(async (req, res) => {
 }));
 
 app.post('/api/payments/:id/void', ah(async (req, res) => {
-  const id = Number(req.params.id);
+  const id = pid(req.params.id);
   await tx(async (c) => {
     const pay = (await c.query('select * from payments where id=$1 for update', [id])).rows[0];
     if (!pay) throw notFound('Payment not found');
@@ -837,7 +890,7 @@ app.get('/api/reports/monthly-status', ah(async (req, res) => {
 }));
 
 app.get('/api/reports/statement', ah(async (req, res) => {
-  const parentId = Number(req.query.parent_id);
+  const parentId = pid(req.query.parent_id);
   if (!parentId) throw bad('Choose a parent');
   const { from, to } = range(req);
   const parent = (await query('select * from parents where id=$1', [parentId])).rows[0];
@@ -864,6 +917,13 @@ app.get('/api/reports/enrolments', ah(async (req, res) => {
   res.json({ rows, total_students: rows.reduce((s, r) => s + r.students, 0), total_monthly: round2(rows.reduce((s, r) => s + r.monthly_revenue, 0)) });
 }));
 
+// ------------------------------------------------------------------ activity log (admin)
+app.get('/api/audit', adminOnly, ah(async (req, res) => {
+  const lim = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
+  const { rows } = await query('select id,at,user_email,action,path,status,ip,detail from audit_log order by id desc limit $1', [lim]);
+  res.json(rows);
+}));
+
 // ------------------------------------------------------------------ static + errors
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
@@ -884,6 +944,7 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
   setup.init()
+    .then(() => (setup.state.needsSetup ? null : query(AUDIT_SQL)))
     .catch((e) => console.error('Startup check failed:', e.message))
     .finally(() => app.listen(PORT, () => console.log(`Trifecta Invoice System running on port ${PORT}`)));
 }
