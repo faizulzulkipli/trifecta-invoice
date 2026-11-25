@@ -1,6 +1,8 @@
 require('dotenv').config();
 const path = require('path');
 const crypto = require('crypto');
+const fs = require('fs');
+const zlib = require('zlib');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -8,9 +10,40 @@ const db = require('./db');
 const setup = require('./setup');
 const { query, tx, today, currentMonth, monthRange, addDays, addMonths, monthLabel, round2 } = db;
 
+// ---- gzip: pages, scripts and API answers are 4-8x smaller on the wire (no extra package needed)
+function gzip(req, res, next) {
+  if (req.method === 'HEAD' || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return next();
+  const write = res.write.bind(res), end = res.end.bind(res), chunks = [];
+  let decided = false, active = false;
+  const decide = () => {
+    if (decided) return; decided = true;
+    const type = String(res.getHeader('Content-Type') || '');
+    active = !res.getHeader('Content-Encoding') && res.statusCode !== 204 && res.statusCode !== 304 && /json|text|javascript|xml|svg/.test(type);
+    if (active) { res.removeHeader('Content-Length'); res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); }
+  };
+  res.write = (chunk, enc, cb) => {
+    decide(); if (!active) return write(chunk, enc, cb);
+    chunks.push(Buffer.from(chunk, typeof enc === 'string' ? enc : undefined));
+    const done = typeof enc === 'function' ? enc : cb; if (done) done(); return true;
+  };
+  res.end = (chunk, enc, cb) => {
+    decide(); if (!active) return end(chunk, enc, cb);
+    if (chunk && typeof chunk !== 'function') chunks.push(Buffer.from(chunk, typeof enc === 'string' ? enc : undefined));
+    const body = Buffer.concat(chunks);
+    if (body.length < 1024) { res.removeHeader('Content-Encoding'); res.setHeader('Content-Length', body.length); return end(body); }
+    zlib.gzip(body, { level: 6 }, (err, z) => {
+      if (err) { res.removeHeader('Content-Encoding'); return end(body); }
+      res.setHeader('Content-Length', z.length); end(z);
+    });
+    return res;
+  };
+  next();
+}
+
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.use(gzip);
 app.use(express.json({ limit: '256kb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -85,6 +118,9 @@ const pwTag = (hash) => crypto.createHash('sha256').update(String(hash)).digest(
 const signToken = (u) => jwt.sign({ id: u.id, pv: pwTag(u.password_hash) }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '12h' });
 const DUMMY_HASH = bcrypt.hashSync('timing-equaliser', 10);
 
+const userCache = new Map(); // id -> { u, exp }: saves a database round trip on every request
+const USER_TTL = 30 * 1000;
+const forgetUsers = () => userCache.clear(); // called whenever a user is edited, so changes still apply at once
 const auth = ah(async (req, res, next) => {
   const h = req.headers.authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
@@ -92,8 +128,13 @@ const auth = ah(async (req, res, next) => {
   let p;
   try { p = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }); }
   catch (e) { return res.status(401).json({ error: 'Session expired. Please sign in again.' }); }
-  const { rows } = await query('select id,email,name,role,active,password_hash from users where id=$1', [Number(p.id)]);
-  const u = rows[0];
+  let hit = userCache.get(Number(p.id));
+  if (!hit || hit.exp < Date.now()) {
+    const { rows } = await query('select id,email,name,role,active,password_hash from users where id=$1', [Number(p.id)]);
+    hit = { u: rows[0], exp: Date.now() + USER_TTL };
+    if (hit.u) userCache.set(Number(p.id), hit); else userCache.delete(Number(p.id));
+  }
+  const u = hit.u;
   if (!u || !u.active || p.pv !== pwTag(u.password_hash)) return res.status(401).json({ error: 'Session expired. Please sign in again.' });
   req.user = { id: u.id, email: u.email, name: u.name, role: u.role };
   next();
@@ -107,7 +148,9 @@ const AUDIT_SQL = `create table if not exists audit_log (
   at timestamptz not null default now(),
   user_id bigint, user_email text, action text not null, path text, status int, ip text, detail text);
   create index if not exists audit_log_at_idx on audit_log (at desc);
-  alter table audit_log enable row level security;`;
+  alter table audit_log enable row level security;
+  create index if not exists invoices_open_idx on invoices (due_date) where status in ('unpaid','partial');
+  create index if not exists payments_status_date_idx on payments (status, payment_date);`;
 const redact = (b) => JSON.stringify(b, (k, v) => (/pass|token|secret/i.test(k) ? '***' : v)).slice(0, 2000);
 function audit(entry) {
   return query('insert into audit_log(user_id,user_email,action,path,status,ip,detail) values($1,$2,$3,$4,$5,$6,$7)',
@@ -156,6 +199,7 @@ app.post('/api/auth/change-password', auth, ah(async (req, res) => {
   if (!rows[0] || !(await bcrypt.compare(current, rows[0].password_hash))) throw bad('Current password is wrong');
   const hash = await bcrypt.hash(next, 10);
   await query('update users set password_hash=$1 where id=$2', [hash, req.user.id]);
+  forgetUsers();
   audit({ user_id: req.user.id, user_email: req.user.email, action: 'PASSWORD CHANGED', path: req.originalUrl, status: 200, ip: req.ip });
   res.json({ ok: true, token: signToken({ id: req.user.id, password_hash: hash }) }); // other sessions are signed out
 }));
@@ -199,6 +243,7 @@ app.put('/api/users/:id', adminOnly, ah(async (req, res) => {
   p.push(id);
   const { rows } = await query(`update users set ${sets.join(',')} where id=$${p.length} returning id,email,name,role,active`, p);
   if (!rows[0]) throw notFound();
+  forgetUsers();
   res.json(rows[0]);
 }));
 
@@ -460,30 +505,31 @@ function normItems(items) {
   });
 }
 
-async function insertItems(c, invoiceId, items) {
-  for (const it of items) {
-    await c.query(
-      'insert into invoice_items(invoice_id,product_id,student_id,description,qty,unit_price,amount) values($1,$2,$3,$4,$5,$6,$7)',
-      [invoiceId, it.product_id, it.student_id, it.description, it.qty, it.unit_price, it.amount]);
-  }
+// All lines of one or many invoices in a single database call.
+async function insertItemsBulk(c, rows) {
+  if (!rows.length) return;
+  await c.query(
+    `insert into invoice_items(invoice_id,product_id,student_id,description,qty,unit_price,amount)
+     select * from unnest($1::bigint[],$2::bigint[],$3::bigint[],$4::text[],$5::numeric[],$6::numeric[],$7::numeric[])`,
+    [rows.map((r) => r.invoice_id), rows.map((r) => r.product_id || null), rows.map((r) => r.student_id || null),
+      rows.map((r) => r.description), rows.map((r) => r.qty), rows.map((r) => r.unit_price), rows.map((r) => r.amount)]);
 }
+const insertItems = (c, invoiceId, items) => insertItemsBulk(c, items.map((it) => ({ ...it, invoice_id: invoiceId })));
 
 async function createInvoice(c, d, userId) {
-  const s = (await c.query('select payment_terms_days from settings where id=1')).rows[0];
   const issue = isDate(d.issue_date) ? d.issue_date : today();
-  const due = isDate(d.due_date) ? d.due_date : addDays(issue, s.payment_terms_days);
+  const due = isDate(d.due_date) ? d.due_date : addDays(issue, (await c.query('select payment_terms_days from settings where id=1')).rows[0].payment_terms_days);
   if (due < issue) throw bad('Due date cannot be before the issue date');
   const parent = Number(d.parent_id);
   if (!parent) throw bad('Please choose a parent');
   const items = normItems(d.items);
   const discount = round2(Math.max(num(d.discount), 0));
   if (discount > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Discount cannot be more than the invoice subtotal');
-  const number = (await c.query('select next_doc_no($1::text,$2::date) as n', ['invoice', issue])).rows[0].n;
   const period = d.period_month && isMonth(d.period_month.slice(0, 7)) ? d.period_month.slice(0, 7) + '-01' : null;
   const r = await c.query(
     `insert into invoices(number,parent_id,issue_date,due_date,period_month,source,discount,notes,created_by)
-     values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
-    [number, parent, issue, due, period, d.source === 'auto' ? 'auto' : 'manual', discount, str(d.notes), userId]);
+     values(next_doc_no('invoice',$3::date),$1,$3,$2,$4,$5,$6,$7,$8) returning id`,
+    [parent, due, issue, period, d.source === 'auto' ? 'auto' : 'manual', discount, str(d.notes), userId]);
   const id = r.rows[0].id;
   await insertItems(c, id, items);
   await c.query('select recalc_invoice($1)', [id]);
@@ -491,13 +537,18 @@ async function createInvoice(c, d, userId) {
 }
 
 async function getInvoice(id) {
-  const inv = (await query(`select i.*, p.name as parent_name, p.phone as parent_phone, p.email as parent_email, p.address as parent_address, p.code as parent_code
-    from invoices i join parents p on p.id=i.parent_id where i.id=$1`, [id])).rows[0];
+  const [h, items, pays] = await Promise.all([
+    query(`select i.*, p.name as parent_name, p.phone as parent_phone, p.email as parent_email, p.address as parent_address, p.code as parent_code
+      from invoices i join parents p on p.id=i.parent_id where i.id=$1`, [id]),
+    query(`select ii.*, s.name as student_name from invoice_items ii left join students s on s.id=ii.student_id
+      where ii.invoice_id=$1 order by ii.id`, [id]),
+    query(`select a.id, a.amount, pay.id as payment_id, pay.receipt_no, pay.payment_date, pay.method, pay.reference, pay.status
+      from payment_allocations a join payments pay on pay.id=a.payment_id where a.invoice_id=$1 order by pay.payment_date, a.id`, [id]),
+  ]);
+  const inv = h.rows[0];
   if (!inv) return null;
-  inv.items = (await query(`select ii.*, s.name as student_name from invoice_items ii left join students s on s.id=ii.student_id
-    where ii.invoice_id=$1 order by ii.id`, [id])).rows;
-  inv.payments = (await query(`select a.id, a.amount, pay.id as payment_id, pay.receipt_no, pay.payment_date, pay.method, pay.reference, pay.status
-    from payment_allocations a join payments pay on pay.id=a.payment_id where a.invoice_id=$1 order by pay.payment_date, a.id`, [id])).rows;
+  inv.items = items.rows;
+  inv.payments = pays.rows;
   return inv;
 }
 
@@ -568,14 +619,26 @@ app.post('/api/invoices/generate-monthly', ah(async (req, res) => {
     let due = isDate(req.body.due_date) ? req.body.due_date : `${ym}-${String(Math.min(s.default_due_day, 28)).padStart(2, '0')}`;
     if (due < issue) due = addDays(issue, s.payment_terms_days);
     const cands = await monthlyCandidates(c, ym);
-    const created = []; let skipped = 0;
-    for (const g of cands) {
-      if (g.already_billed || (only && !only.has(g.parent_id))) { skipped++; continue; }
-      const id = await createInvoice(c, {
-        parent_id: g.parent_id, issue_date: issue, due_date: due, period_month: from, source: 'auto',
-        items: g.items, notes: '',
-      }, req.user.id);
-      created.push({ id, parent_name: g.parent_name, total: g.total });
+    const todo = cands.filter((g) => !(g.already_billed || (only && !only.has(g.parent_id))));
+    const skipped = cands.length - todo.length;
+    const created = [];
+    if (todo.length) {
+      // numbers for all invoices in one go (same format as next_doc_no: PREFIX-YYYY-00001)
+      const nn = (await c.query(
+        `update settings set next_invoice_no = next_invoice_no + $1 where id=1
+         returning invoice_prefix as prefix, next_invoice_no - $1 as first`, [todo.length])).rows[0];
+      const numbers = todo.map((g, i) => `${nn.prefix}-${issue.slice(0, 4)}-${String(nn.first + i).padStart(5, '0')}`);
+      const lines = todo.map((g) => normItems(g.items));
+      const ins = await c.query(
+        `insert into invoices(number,parent_id,issue_date,due_date,period_month,source,discount,notes,created_by)
+         select t.n, t.p, $3::date, $4::date, $5::date, 'auto', 0, ''::text, $6::bigint from unnest($1::text[], $2::bigint[]) as t(n, p)
+         returning id, parent_id`, [numbers, todo.map((g) => g.parent_id), issue, due, from, req.user.id]);
+      const idOf = new Map(ins.rows.map((r) => [r.parent_id, r.id]));
+      const rows = [];
+      todo.forEach((g, i) => lines[i].forEach((it) => rows.push({ ...it, invoice_id: idOf.get(g.parent_id) })));
+      await insertItemsBulk(c, rows);
+      await c.query('select recalc_invoice(x) from unnest($1::bigint[]) as x', [ins.rows.map((r) => r.id)]);
+      todo.forEach((g) => created.push({ id: idOf.get(g.parent_id), parent_name: g.parent_name, total: g.total }));
     }
     return { created, skipped };
   });
@@ -713,13 +776,11 @@ app.post('/api/payments', ah(async (req, res) => {
   const method = METHODS.includes(b.method) ? b.method : 'cash';
   const date = isDate(b.payment_date) ? b.payment_date : today();
   const id = await tx(async (c) => {
-    const exists = (await c.query('select 1 from parents where id=$1', [parent_id])).rows[0];
-    if (!exists) throw bad('Parent not found');
-    const receipt = (await c.query('select next_doc_no($1::text,$2::date) as n', ['receipt', date])).rows[0].n;
     const r = await c.query(
       `insert into payments(receipt_no,parent_id,payment_date,method,reference,amount,notes,created_by)
-       values($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
-      [receipt, parent_id, date, method, str(b.reference), amount, str(b.notes), req.user.id]);
+       select next_doc_no('receipt',$2::date),p.id,$2::date,$3::text,$4::text,$5::numeric,$6::text,$7::bigint from parents p where p.id=$1 returning id`,
+      [parent_id, date, method, str(b.reference), amount, str(b.notes), req.user.id]);
+    if (!r.rows[0]) throw bad('Parent not found');
     const pid = r.rows[0].id;
     const allocs = b.auto_allocate ? await autoAllocations(c, parent_id, amount) : (Array.isArray(b.allocations) ? b.allocations : []);
     if (allocs.length) await allocate(c, pid, parent_id, allocs, amount);
@@ -893,15 +954,20 @@ app.get('/api/reports/statement', ah(async (req, res) => {
   const parentId = pid(req.query.parent_id);
   if (!parentId) throw bad('Choose a parent');
   const { from, to } = range(req);
-  const parent = (await query('select * from parents where id=$1', [parentId])).rows[0];
-  if (!parent) throw notFound('Parent not found');
-  const open = (await query(`select
+  const [pq, oq, iq, yq] = await Promise.all([
+    query('select * from parents where id=$1', [parentId]),
+    query(`select
     (select coalesce(sum(total),0) from invoices where parent_id=$1 and status<>'void' and issue_date < $2) -
-    (select coalesce(sum(amount),0) from payments where parent_id=$1 and status='valid' and payment_date < $2) as opening`, [parentId, from])).rows[0].opening;
-  const inv = (await query(`select issue_date as date, 'Invoice' as type, number as ref, coalesce(to_char(period_month,'Mon YYYY'),'') as description, total as debit, 0 as credit, id
-    from invoices where parent_id=$1 and status<>'void' and issue_date between $2 and $3`, [parentId, from, to])).rows;
-  const pay = (await query(`select payment_date as date, 'Payment' as type, receipt_no as ref, method as description, 0 as debit, amount as credit, id
-    from payments where parent_id=$1 and status='valid' and payment_date between $2 and $3`, [parentId, from, to])).rows;
+    (select coalesce(sum(amount),0) from payments where parent_id=$1 and status='valid' and payment_date < $2) as opening`, [parentId, from]),
+    query(`select issue_date as date, 'Invoice' as type, number as ref, coalesce(to_char(period_month,'Mon YYYY'),'') as description, total as debit, 0 as credit, id
+    from invoices where parent_id=$1 and status<>'void' and issue_date between $2 and $3`, [parentId, from, to]),
+    query(`select payment_date as date, 'Payment' as type, receipt_no as ref, method as description, 0 as debit, amount as credit, id
+    from payments where parent_id=$1 and status='valid' and payment_date between $2 and $3`, [parentId, from, to]),
+  ]);
+  const parent = pq.rows[0];
+  if (!parent) throw notFound('Parent not found');
+  const open = oq.rows[0].opening;
+  const inv = iq.rows, pay = yq.rows;
   const rows = [...inv, ...pay].sort((a, b) => a.date.localeCompare(b.date) || (a.type === 'Invoice' ? -1 : 1));
   let bal = open;
   for (const r of rows) { bal = round2(bal + r.debit - r.credit); r.balance = bal; }
@@ -926,7 +992,30 @@ app.get('/api/audit', adminOnly, ah(async (req, res) => {
 
 // ------------------------------------------------------------------ static + errors
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+// Scripts/styles are requested as /js/x.js?v=<hash of the files>, so they can be cached for a year and
+// still update the moment you deploy a new version. index.html itself is always re-checked.
+const PUBLIC = path.join(__dirname, 'public');
+const ASSET_V = (() => {
+  const h = crypto.createHash('sha1');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) walk(p); else { const st = fs.statSync(p); h.update(p + st.size + st.mtimeMs); }
+  });
+  try { walk(PUBLIC); } catch (e) { /* ignore */ }
+  return h.digest('hex').slice(0, 8);
+})();
+let INDEX_HTML = '';
+try {
+  INDEX_HTML = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8')
+    .replace(/((?:src|href)=")(\/(?:js|css)\/[^"?]+)"/g, `$1$2?v=${ASSET_V}"`);
+} catch (e) { /* ignore */ }
+const sendIndex = (req, res) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.setHeader('Cache-Control', 'no-cache'); res.send(INDEX_HTML); };
+app.get('/', sendIndex);
+app.get('/index.html', sendIndex);
+const YEAR = 365 * 24 * 3600 * 1000;
+app.use('/js', express.static(path.join(PUBLIC, 'js'), { maxAge: YEAR, immutable: true }));
+app.use('/css', express.static(path.join(PUBLIC, 'css'), { maxAge: YEAR, immutable: true }));
+app.use(express.static(PUBLIC, { extensions: ['html'], maxAge: 24 * 3600 * 1000 }));
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });

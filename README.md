@@ -80,3 +80,10 @@ The setup page saves your connection to `data/config.json` (kept out of git). `n
 - Keep your Supabase **database password**, the **Render environment** and the **setup code** private; anyone with the database password can read and change all data directly. Never put the Supabase `anon` / `service_role` keys in this app or share them.
 - Use long, unique passwords for admin accounts, give each person their own login, and give the **admin** role only to people who need Company Settings and Users.
 - Invoices cannot have negative prices, a discount larger than the subtotal, more than 100 lines, or absurd amounts.
+
+## Keeping it fast
+
+- **Put Render and Supabase in the same region.** This blueprint uses Render **Singapore**; create your Supabase project in **Singapore (ap-southeast-1)** too. Every page makes database calls, so a database on another continent makes everything feel slow.
+- **Render free plan sleeps after 15 minutes without visitors**, and the next visit waits roughly 30-60 seconds for it to wake up. Two fixes: upgrade the Render service to the paid **Starter** plan, or use a free uptime monitor (for example UptimeRobot) to open `https://YOUR-APP.onrender.com/healthz` every 5 minutes so it never sleeps. One always-on free service fits inside Render's free monthly hours.
+- Use the Supabase **Session pooler** connection string (see the setup steps above).
+- The app already caches its pages and scripts in the browser, compresses everything it sends, keeps database connections open, and creates a whole month of invoices in a few database calls instead of hundreds.

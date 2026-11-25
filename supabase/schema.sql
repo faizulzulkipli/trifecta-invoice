@@ -141,6 +141,7 @@ create table if not exists invoices (
 create index if not exists invoices_parent_idx on invoices (parent_id);
 create index if not exists invoices_issue_idx  on invoices (issue_date);
 create index if not exists invoices_period_idx on invoices (period_month);
+create index if not exists invoices_open_idx on invoices (due_date) where status in ('unpaid','partial');
 -- Only one non-void auto-generated invoice per parent per month
 create unique index if not exists invoices_auto_unique
   on invoices (parent_id, period_month)
@@ -178,6 +179,7 @@ create table if not exists payments (
 );
 create index if not exists payments_parent_idx on payments (parent_id);
 create index if not exists payments_date_idx   on payments (payment_date);
+create index if not exists payments_status_date_idx on payments (status, payment_date);
 
 create table if not exists payment_allocations (
   id         bigint generated always as identity primary key,

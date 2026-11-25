@@ -23,7 +23,8 @@ function makePool(url, opts = {}) {
     connectionString: cleanUrl,
     ssl: noSsl ? false : { rejectUnauthorized: false },
     max: 8,
-    idleTimeoutMillis: 30000,
+    idleTimeoutMillis: 10 * 60 * 1000, // keep connections open: a new one to Supabase costs a slow TLS handshake
+    keepAlive: true,
     connectionTimeoutMillis: 10000,
     ...opts,
   });
@@ -38,6 +39,11 @@ function connect(url) {
   pool = makePool(url);
   module.exports.pool = pool;
   if (old) old.end().catch(() => {});
+  // open one connection now (and keep it warm) so the first page after a quiet spell isn't the slow one
+  pool.query('select 1').catch(() => {});
+  clearInterval(connect.ping);
+  connect.ping = setInterval(() => { if (pool) pool.query('select 1').catch(() => {}); }, 4 * 60 * 1000);
+  connect.ping.unref();
 }
 
 const notReady = () => { const e = new Error('Database is not configured yet'); e.code = 'NOT_CONFIGURED'; return e; };
