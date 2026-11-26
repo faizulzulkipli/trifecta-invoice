@@ -76,11 +76,12 @@ route('/dashboard', async () => {
 
 // ================================================================ sheets (printable)
 function companyBlock(s) {
-  return `<div class="cobox"><img class="sheet-logo-wide" src="/img/logo-wide.png" alt="${esc(s.company_name)}"><div class="coinfo">
+  return `<div class="cobox"><div><div class="co">${esc(s.company_name)}</div>
     ${s.reg_no ? `<div>Reg. No: ${esc(s.reg_no)}</div>` : ''}
     ${s.address ? `<div style="white-space:pre-line">${esc(s.address)}</div>` : ''}
-    ${s.phone ? `<div>${esc(s.phone)}</div>` : ''}${s.email ? `<div>${esc(s.email)}</div>` : ''}</div></div>`;
+    ${s.phone || s.email ? `<div>${[s.phone && 'Tel: ' + esc(s.phone), s.email && esc(s.email)].filter(Boolean).join(' · ')}</div>` : ''}</div></div>`;
 }
+const wideLogo = (s) => `<div class="logo-top"><img src="/img/logo-wide.png" alt="${esc(s.company_name)}"></div>`;
 function bankBlock(s) {
   if (!s.bank_account_no && !s.payment_qr) return '';
   const qr = s.payment_qr || '/img/payment-qr.jpg';
@@ -96,9 +97,10 @@ function invoiceSheet(inv) {
   const validPays = inv.payments.filter((p) => p.status === 'valid');
   return `<div class="${sheetClass()}" id="sheet">
     ${stamp}
+    ${wideLogo(s)}
     <div class="hd">${companyBlock(s)}<div class="meta"><h1>INVOICE</h1>
-      <table class="mbox"><tr><th>DATE</th><td>${fmtDate(inv.issue_date)}</td></tr><tr><th>INVOICE #</th><td>${esc(inv.number)}</td></tr><tr><th>DUE DATE</th><td class="due">${fmtDate(inv.due_date)}</td></tr>
-      ${inv.period_month ? `<tr><th>PERIOD</th><td>${monthLabel(inv.period_month)}</td></tr>` : ''}</table></div></div>
+      <div><b>${esc(inv.number)}</b></div><div>Date: ${fmtDate(inv.issue_date)}</div><div>Due: ${fmtDate(inv.due_date)}</div>
+      ${inv.period_month ? `<div>Period: ${monthLabel(inv.period_month)}</div>` : ''}</div></div>
     <div class="two"><div><div class="lbl">Bill to</div><b>${esc(inv.parent_name)}</b>
       ${inv.parent_phone ? `<div>${esc(inv.parent_phone)}</div>` : ''}${inv.parent_address ? `<div style="white-space:pre-line">${esc(inv.parent_address)}</div>` : ''}</div></div>
     <table><thead><tr><th style="width:5%">#</th><th>Description</th><th class="r" style="width:8%">Qty</th><th class="r" style="width:17%">Price (${esc(s.currency)})</th><th class="r" style="width:17%">Amount (${esc(s.currency)})</th></tr></thead>
@@ -121,6 +123,7 @@ function receiptSheet(p) {
   const stamp = p.status === 'void' ? '<div class="stamp void">VOID</div>' : '';
   return `<div class="${sheetClass()}" id="sheet">
     ${stamp}
+    ${wideLogo(s)}
     <div class="hd">${companyBlock(s)}<div class="meta"><h1>RECEIPT</h1><div><b>${esc(p.receipt_no)}</b></div><div>Date: ${fmtDate(p.payment_date)}</div></div></div>
     <div class="two"><div><div class="lbl">Received from</div><b>${esc(p.parent_name)}</b>${p.parent_phone ? `<div>${esc(p.parent_phone)}</div>` : ''}</div>
       <div class="meta"><div class="lbl">Payment method</div><div>${esc(methodLabel(p.method))}</div>${p.reference ? `<div>Ref: ${esc(p.reference)}</div>` : ''}</div></div>
