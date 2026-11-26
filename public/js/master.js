@@ -298,9 +298,29 @@ route('/settings', async () => {
         ${fld('Default payment terms (days)', `<input class="inp" type="number" min="1" name="payment_terms_days" value="${s.payment_terms_days}">`)}
         ${fld('Monthly invoices due on day', `<input class="inp" type="number" min="1" max="28" name="default_due_day" value="${s.default_due_day}">`)}
       </div>
+      <h3 class="mt mb">Payment QR (printed on unpaid invoices)</h3>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <img id="qrPrev" src="${esc(s.payment_qr || '/img/payment-qr.jpg')}" alt="QR" style="width:110px;border:1px solid var(--line);border-radius:6px">
+        <div><input type="file" id="qrFile" accept="image/png,image/jpeg"><div class="sub" style="margin-top:4px">Upload your DuitNow / bank QR (PNG or JPG). It is shrunk automatically.</div>
+        <button class="btn" type="button" id="qrReset" style="margin-top:6px">Use default QR</button></div>
+      </div>
       ${fld('Invoice footer text', `<textarea class="inp" name="invoice_footer">${esc(s.invoice_footer)}</textarea>`, 'mt')}
     </div>
     <div class="modal-foot" style="border-radius:0 0 10px 10px"><button class="btn primary" type="submit" id="saveBtn">Save settings</button></div></form>`);
+  let qrData = null; // null = unchanged
+  $('#qrFile').onchange = (ev) => {
+    const file = ev.target.files[0]; if (!file) return;
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 420 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      qrData = c.toDataURL('image/jpeg', 0.9); $('#qrPrev').src = qrData; URL.revokeObjectURL(url);
+    };
+    img.onerror = () => { toast('That file is not a readable image'); };
+    img.src = url;
+  };
+  $('#qrReset').onclick = () => { qrData = ''; $('#qrPrev').src = '/img/payment-qr.jpg'; $('#qrFile').value = ''; };
   $('#setForm').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target; const err = $('#formErr'); err.classList.add('hidden');
@@ -309,6 +329,7 @@ route('/settings', async () => {
       const body = {};
       ['company_name', 'reg_no', 'address', 'phone', 'email', 'website', 'currency', 'bank_name', 'bank_account_no', 'bank_account_name', 'invoice_prefix', 'receipt_prefix', 'print_size', 'next_invoice_no', 'next_receipt_no', 'payment_terms_days', 'default_due_day', 'invoice_footer']
         .forEach((k) => { body[k] = f[k].value; });
+      if (qrData !== null) body.payment_qr = qrData;
       state.settings = await put('/settings', body);
       applyPageStyle();
       document.title = `${state.settings.company_name} - Invoice System`;

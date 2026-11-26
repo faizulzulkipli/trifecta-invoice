@@ -236,3 +236,19 @@ table.t .r { text-align: right; } table.t th.r { text-align: right; }
 .sheet.a4 .sheet-logo { width: 68px; height: 68px; }
 .sb-brand .brand-logo { width: 40px; height: 40px; padding: 4px; background: #fff; border-radius: 10px; }
 .setup-card .brand-logo, .login-card .brand-logo { margin: 0 0 6px; }
+
+/* wide logo header + payment QR */
+.sheet .cobox { flex-direction: column; gap: 4px; }
+.sheet .sheet-logo-wide { width: 62mm; max-width: 100%; height: auto; display: block; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sheet.a4 .sheet-logo-wide { width: 80mm; }
+.sheet .coinfo { font-weight: 700; text-transform: uppercase; font-size: .92em; }
+.sheet .meta h1 { color: #111; }
+.sheet table.mbox { width: auto; margin-left: auto; margin-top: 6px; }
+.sheet table.mbox th { background: none; color: #111; text-align: left; padding: 2px 12px 2px 0; border: 0; }
+.sheet table.mbox td { border: 1px solid #111; text-align: right; padding: 2px 8px; min-width: 28mm; }
+.sheet table.mbox td.due { background: #f4b183; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sheet .paybox { border-top: 1px solid #111; padding-top: 8px; }
+.sheet .payrow { display: flex; gap: 14px; margin-top: 4px; align-items: flex-start; justify-content: space-between; }
+.sheet .payqr { display: block; width: 34mm; height: auto; margin-top: 3px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sheet.a4 .payqr { width: 42mm; }
+.sheet .paybox, .sheet .payrow { break-inside: avoid; page-break-inside: avoid; }

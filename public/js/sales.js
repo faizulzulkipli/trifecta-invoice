@@ -76,14 +76,17 @@ route('/dashboard', async () => {
 
 // ================================================================ sheets (printable)
 function companyBlock(s) {
-  return `<div class="cobox"><img class="sheet-logo" src="/img/logo.png" alt=""><div><div class="co">${esc(s.company_name)}</div>
+  return `<div class="cobox"><img class="sheet-logo-wide" src="/img/logo-wide.png" alt="${esc(s.company_name)}"><div class="coinfo">
     ${s.reg_no ? `<div>Reg. No: ${esc(s.reg_no)}</div>` : ''}
     ${s.address ? `<div style="white-space:pre-line">${esc(s.address)}</div>` : ''}
-    ${s.phone || s.email ? `<div>${[s.phone && 'Tel: ' + esc(s.phone), s.email && esc(s.email)].filter(Boolean).join(' · ')}</div>` : ''}</div></div>`;
+    ${s.phone ? `<div>${esc(s.phone)}</div>` : ''}${s.email ? `<div>${esc(s.email)}</div>` : ''}</div></div>`;
 }
 function bankBlock(s) {
-  if (!s.bank_account_no) return '';
-  return `<div class="note"><b>Payment details</b><br>${esc(s.bank_name)} · ${esc(s.bank_account_no)}<br>${esc(s.bank_account_name)}</div>`;
+  if (!s.bank_account_no && !s.payment_qr) return '';
+  const qr = s.payment_qr || '/img/payment-qr.jpg';
+  return `<div class="note paybox"><b>PAYMENT METHOD</b>
+    <div class="payrow"><div><div>1. Online transfer</div><div>Bank: ${esc(s.bank_name)}</div><div>Account no.: ${esc(s.bank_account_no)}</div><div>Account name: ${esc(s.bank_account_name)}</div></div>
+    ${qr ? `<div class="qrcol"><div>2. Scan DuitNow QR</div><img class="payqr" src="${qr.replace(/"/g, '')}" alt="QR"></div>` : ''}</div></div>`;
 }
 const sheetClass = () => 'sheet ' + (((state.settings && state.settings.print_size) || 'A5') === 'A4' ? 'a4' : 'a5');
 
@@ -94,8 +97,8 @@ function invoiceSheet(inv) {
   return `<div class="${sheetClass()}" id="sheet">
     ${stamp}
     <div class="hd">${companyBlock(s)}<div class="meta"><h1>INVOICE</h1>
-      <div><b>${esc(inv.number)}</b></div><div>Date: ${fmtDate(inv.issue_date)}</div><div>Due: ${fmtDate(inv.due_date)}</div>
-      ${inv.period_month ? `<div>Period: ${monthLabel(inv.period_month)}</div>` : ''}</div></div>
+      <table class="mbox"><tr><th>DATE</th><td>${fmtDate(inv.issue_date)}</td></tr><tr><th>INVOICE #</th><td>${esc(inv.number)}</td></tr><tr><th>DUE DATE</th><td class="due">${fmtDate(inv.due_date)}</td></tr>
+      ${inv.period_month ? `<tr><th>PERIOD</th><td>${monthLabel(inv.period_month)}</td></tr>` : ''}</table></div></div>
     <div class="two"><div><div class="lbl">Bill to</div><b>${esc(inv.parent_name)}</b>
       ${inv.parent_phone ? `<div>${esc(inv.parent_phone)}</div>` : ''}${inv.parent_address ? `<div style="white-space:pre-line">${esc(inv.parent_address)}</div>` : ''}</div></div>
     <table><thead><tr><th style="width:5%">#</th><th>Description</th><th class="r" style="width:8%">Qty</th><th class="r" style="width:17%">Price (${esc(s.currency)})</th><th class="r" style="width:17%">Amount (${esc(s.currency)})</th></tr></thead>

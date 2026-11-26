@@ -29,6 +29,7 @@ create table if not exists settings (
   currency          text not null default 'RM',
   invoice_footer    text default 'Thank you. Fees are payable on or before the due date. This is a computer generated document.',
   print_size        text not null default 'A5' check (print_size in ('A4','A5')),
+  payment_qr        text default '',   -- DuitNow / bank QR image (data URL)
   updated_at        timestamptz not null default now()
 );
 
@@ -118,6 +119,7 @@ create table if not exists enrolments (
 -- for databases created before hourly billing existed (safe to re-run)
 alter table products  add column if not exists billing_type text not null default 'monthly' check (billing_type in ('monthly','hourly'));
 alter table enrolments add column if not exists hours_per_month numeric(6,2);
+alter table settings add column if not exists payment_qr text default '';
 create index if not exists enrolments_student_idx on enrolments (student_id);
 create unique index if not exists enrolments_unique_active on enrolments (student_id, product_id) where active;
 

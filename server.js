@@ -143,7 +143,8 @@ const adminOnly = (req, res, next) =>
   req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' });
 
 // ---- activity log: who did what (changes only, never passwords)
-const AUDIT_SQL = `alter table products add column if not exists billing_type text not null default 'monthly' check (billing_type in ('monthly','hourly'));
+const AUDIT_SQL = `alter table settings add column if not exists payment_qr text default '';
+  alter table products add column if not exists billing_type text not null default 'monthly' check (billing_type in ('monthly','hourly'));
   alter table enrolments add column if not exists hours_per_month numeric(6,2);
   create table if not exists audit_log (
   id bigint generated always as identity primary key,
@@ -252,7 +253,7 @@ app.put('/api/users/:id', adminOnly, ah(async (req, res) => {
 // ------------------------------------------------------------------ settings
 const SETTING_FIELDS = ['company_name', 'reg_no', 'address', 'phone', 'email', 'website', 'bank_name', 'bank_account_no',
   'bank_account_name', 'invoice_prefix', 'receipt_prefix', 'next_invoice_no', 'next_receipt_no', 'payment_terms_days',
-  'default_due_day', 'currency', 'invoice_footer', 'print_size'];
+  'default_due_day', 'currency', 'invoice_footer', 'print_size', 'payment_qr'];
 
 app.get('/api/settings', ah(async (req, res) => {
   const { rows } = await query('select * from settings where id=1');
@@ -266,6 +267,9 @@ app.put('/api/settings', adminOnly, ah(async (req, res) => {
     if (['next_invoice_no', 'next_receipt_no', 'payment_terms_days', 'default_due_day'].includes(f)) {
       v = parseInt(v, 10);
       if (!Number.isInteger(v) || v < 1) throw bad(`${f} must be a positive whole number`);
+    } else if (f === 'payment_qr') {
+      v = String(v || '');
+      if (v && (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+\/=]+$/.test(v) || v.length > 150000)) throw bad('The QR image must be a PNG or JPG under about 100 KB.');
     } else if (f === 'print_size') {
       if (!['A4', 'A5'].includes(v)) throw bad('Print size must be A4 or A5');
     } else {
