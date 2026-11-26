@@ -92,6 +92,7 @@ create table if not exists products (
   name        text not null,
   category    text not null default 'subject' check (category in ('subject','registration','material','exam','other')),
   recurring   boolean not null default true,      -- true = billed monthly via enrolment
+  billing_type text not null default 'monthly' check (billing_type in ('monthly','hourly')),  -- hourly: price is per hour
   price       numeric(12,2) not null default 0,
   description text default '',
   active      boolean not null default true,
@@ -107,12 +108,16 @@ create table if not exists enrolments (
   student_id  bigint not null references students(id) on delete cascade,
   product_id  bigint not null references products(id) on delete restrict,
   monthly_fee numeric(12,2) not null default 0,
+  hours_per_month numeric(6,2),            -- usual hours (hourly subjects only)
   class_day   text default '',            -- e.g. Sat 10:00-12:00
   start_date  date not null default current_date,
   end_date    date,
   active      boolean not null default true,
   created_at  timestamptz not null default now()
 );
+-- for databases created before hourly billing existed (safe to re-run)
+alter table products  add column if not exists billing_type text not null default 'monthly' check (billing_type in ('monthly','hourly'));
+alter table enrolments add column if not exists hours_per_month numeric(6,2);
 create index if not exists enrolments_student_idx on enrolments (student_id);
 create unique index if not exists enrolments_unique_active on enrolments (student_id, product_id) where active;
 

@@ -308,7 +308,7 @@ async function invoiceFormPage({ args, params }) {
     const month = $('#period').value || thisMonth();
     const fresh = [];
     parentData.students.filter((s) => s.status === 'active').forEach((s) => {
-      s.enrolments.forEach((e) => fresh.push({ product_id: e.product_id, student_id: s.id, description: `${e.product_name} - ${s.name} (${monthLabel(month)})`, qty: 1, unit_price: e.monthly_fee }));
+      s.enrolments.forEach((e) => fresh.push({ product_id: e.product_id, student_id: s.id, description: `${e.product_name} - ${s.name} (${monthLabel(month)})`, qty: e.billing_type === 'hourly' ? (Number(e.hours_per_month) || 1) : 1, unit_price: e.monthly_fee }));
     });
     if (!fresh.length) return toast('This parent has no active enrolments', true);
     const hasData = items.some((it) => it.description.trim());
@@ -508,7 +508,7 @@ route('/billing', async ({ params }) => {
       </div>
       <div id="list"><div class="empty">Loading…</div></div>
     </div>
-    <p class="muted mt">Parents already billed for the month are skipped, so it is safe to run this again after adding new enrolments. Due date defaults to day ${state.settings.default_due_day} of the billing month (see Company Settings).</p>`);
+    <p class="muted mt">For subjects billed <b>by the hour</b>, type the hours attended this month next to each one (the student's usual hours are filled in if you saved them). Subjects left at 0 hours are not invoiced. Parents already billed for the month are skipped, so it is safe to run this again after adding new enrolments. Due date defaults to day ${state.settings.default_due_day} of the billing month (see Company Settings).</p>`);
   let data = null;
   const load = async () => {
     const m = $('#bm').value;
@@ -518,13 +518,28 @@ route('/billing', async ({ params }) => {
     $('#list').innerHTML = table([
       { h: '', f: (r) => (r.already_billed ? '' : `<input type="checkbox" class="pick" data-id="${r.parent_id}" checked>`) },
       { h: 'Parent', f: (r) => `<a href="#/parents/${r.parent_id}">${esc(r.parent_name)}</a>` },
-      { h: 'Fees', f: (r) => r.items.map((i) => `<div class="muted" style="font-size:12.5px">${esc(i.description)} — ${money(i.unit_price)}</div>`).join('') },
-      { h: 'Total', cls: 'r', f: (r) => `<b>${money(r.total)}</b>` },
+      { h: 'Fees', f: (r) => r.items.map((i) => (i.billing_type === 'hourly'
+          ? `<div class="muted" style="font-size:12.5px;margin:3px 0">${esc(i.description.replace(/ - [\d.]+ hrs? @.*$/, ''))} — <input class="inp hrs" type="number" step="0.5" min="0" max="744" style="width:84px;padding:3px 6px" data-enr="${i.enrolment_id}" data-rate="${i.unit_price}" data-p="${r.parent_id}" value="${i.hours || ''}" placeholder="hours" ${r.already_billed ? 'disabled' : ''}> hrs × ${money(i.unit_price)}</div>`
+          : `<div class="muted" style="font-size:12.5px">${esc(i.description)} — ${money(i.unit_price)}</div>`)).join('') },
+      { h: 'Total', cls: 'r', f: (r) => `<b data-tot="${r.parent_id}">${money(r.total)}</b>` },
       { h: 'Status', f: (r) => (r.already_billed ? '<span class="badge paid">Already billed</span>' : '<span class="badge unpaid">To bill</span>') },
     ], data.parents, {
-      empty: 'No active enrolments with a monthly fee for this month. Add subjects to students first.',
-      foot: data.parents.length ? `<tr><td></td><td colspan="2">${pending.length} to bill · ${data.parents.length - pending.length} already billed</td><td class="r">${money(pending.reduce((s, r) => s + r.total, 0))}</td><td></td></tr>` : '',
+      empty: 'No active enrolments for this month. Add subjects to students first.',
+      foot: data.parents.length ? `<tr><td></td><td colspan="2">${pending.length} to bill · ${data.parents.length - pending.length} already billed</td><td class="r" id="grandTot">${money(pending.reduce((s, r) => s + r.total, 0))}</td><td></td></tr>` : '',
     });
+    // hourly subjects: typing the hours updates that parent's total and the grand total straight away
+    const recalc = () => {
+      let grand = 0;
+      data.parents.forEach((p) => {
+        const t = p.items.reduce((s, i) => s + (i.billing_type === 'hourly'
+          ? (Number(($('.hrs[data-enr="' + i.enrolment_id + '"]') || {}).value) || 0) * i.unit_price : i.unit_price), 0);
+        const el = $('[data-tot="' + p.parent_id + '"]'); if (el) el.textContent = money(t);
+        if (!p.already_billed) grand += t;
+      });
+      const g = $('#grandTot'); if (g) g.textContent = money(grand);
+    };
+    $$('.hrs').forEach((i) => { i.oninput = recalc; });
+    recalc();
     $('#genBtn').disabled = !pending.length;
     $('#genBtn').textContent = pending.length ? `Generate ${pending.length} invoice${pending.length > 1 ? 's' : ''}` : 'Nothing to generate';
   };
@@ -536,7 +551,9 @@ route('/billing', async ({ params }) => {
     if (!(await confirmBox(`Create ${ids.length} invoice${ids.length > 1 ? 's' : ''} for ${monthLabel($('#bm').value)}?`, { okText: 'Generate' }))) return;
     $('#genBtn').disabled = true;
     try {
-      const r = await post('/invoices/generate-monthly', { month: $('#bm').value, parent_ids: ids, issue_date: $('#bi').value || undefined, due_date: $('#bd').value || undefined });
+      const hours = {};
+      $$('.hrs').forEach((i) => { if (!i.disabled) hours[i.dataset.enr] = i.value === '' ? 0 : Number(i.value); });
+      const r = await post('/invoices/generate-monthly', { month: $('#bm').value, parent_ids: ids, hours, issue_date: $('#bi').value || undefined, due_date: $('#bd').value || undefined });
       toast(`${r.created.length} invoice${r.created.length === 1 ? '' : 's'} created`);
       location.hash = '#/invoices?month=' + $('#bm').value;
     } catch (e) { toast(e.message, true); $('#genBtn').disabled = false; }

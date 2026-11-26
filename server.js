@@ -143,7 +143,9 @@ const adminOnly = (req, res, next) =>
   req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' });
 
 // ---- activity log: who did what (changes only, never passwords)
-const AUDIT_SQL = `create table if not exists audit_log (
+const AUDIT_SQL = `alter table products add column if not exists billing_type text not null default 'monthly' check (billing_type in ('monthly','hourly'));
+  alter table enrolments add column if not exists hours_per_month numeric(6,2);
+  create table if not exists audit_log (
   id bigint generated always as identity primary key,
   at timestamptz not null default now(),
   user_id bigint, user_email text, action text not null, path text, status int, ip text, detail text);
@@ -304,7 +306,7 @@ app.get('/api/parents/:id', ah(async (req, res) => {
   if (!rows[0]) throw notFound('Parent not found');
   const students = (await query(`
     select s.*, coalesce(json_agg(json_build_object('id',e.id,'product_id',e.product_id,'product_name',pr.name,
-      'monthly_fee',e.monthly_fee,'class_day',e.class_day,'active',e.active) order by pr.name) filter (where e.id is not null),'[]') as enrolments
+      'monthly_fee',e.monthly_fee,'class_day',e.class_day,'active',e.active,'billing_type',pr.billing_type,'hours_per_month',e.hours_per_month) order by pr.name) filter (where e.id is not null),'[]') as enrolments
     from students s left join enrolments e on e.student_id=s.id and e.active
     left join products pr on pr.id=e.product_id
     where s.parent_id=$1 group by s.id order by s.name`, [id])).rows;
@@ -368,7 +370,8 @@ app.get('/api/students', ah(async (req, res) => {
     select s.*, p.name as parent_name, p.phone as parent_phone,
       coalesce((select string_agg(pr.name, ', ' order by pr.name) from enrolments e join products pr on pr.id=e.product_id
                 where e.student_id=s.id and e.active),'') as subjects,
-      coalesce((select sum(e.monthly_fee) from enrolments e where e.student_id=s.id and e.active),0) as monthly_total
+      coalesce((select sum(case when pr.billing_type='hourly' then e.monthly_fee*coalesce(e.hours_per_month,0) else e.monthly_fee end)
+                from enrolments e join products pr on pr.id=e.product_id where e.student_id=s.id and e.active),0) as monthly_total
     from students s join parents p on p.id=s.parent_id ${q.where} order by lower(s.name) limit 1000`, q.params);
   res.json(rows);
 }));
@@ -425,17 +428,18 @@ function productBody(b) {
   const price = num(b.price);
   if (!(price >= 0 && price <= 1000000)) throw bad('Price must be between 0 and 1,000,000');
   const category = ['subject', 'registration', 'material', 'exam', 'other'].includes(b.category) ? b.category : 'subject';
-  return [str(b.code) || null, name, category, bool(b.recurring, category === 'subject'), round2(price), str(b.description), bool(b.active)];
+  const hourly = b.billing_type === 'hourly';
+  return [str(b.code) || null, name, category, hourly || bool(b.recurring, category === 'subject'), round2(price), str(b.description), bool(b.active), hourly ? 'hourly' : 'monthly'];
 }
 app.post('/api/products', ah(async (req, res) => {
   const { rows } = await query(
-    'insert into products(code,name,category,recurring,price,description,active) values($1,$2,$3,$4,$5,$6,$7) returning *',
+    'insert into products(code,name,category,recurring,price,description,active,billing_type) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',
     productBody(req.body));
   res.status(201).json(rows[0]);
 }));
 app.put('/api/products/:id', ah(async (req, res) => {
   const { rows } = await query(
-    'update products set code=$1,name=$2,category=$3,recurring=$4,price=$5,description=$6,active=$7,updated_at=now() where id=$8 returning *',
+    'update products set code=$1,name=$2,category=$3,recurring=$4,price=$5,description=$6,active=$7,billing_type=$8,updated_at=now() where id=$9 returning *',
     [...productBody(req.body), pid(req.params.id)]);
   if (!rows[0]) throw notFound();
   res.json(rows[0]);
@@ -455,7 +459,7 @@ app.get('/api/enrolments', ah(async (req, res) => {
   if (req.query.product_id) q.add('e.product_id = ?', pid(req.query.product_id));
   if (req.query.active === 'true') q.raw('e.active');
   const { rows } = await query(`
-    select e.*, s.name as student_name, s.level, p.id as parent_id, p.name as parent_name, pr.name as product_name
+    select e.*, s.name as student_name, s.level, p.id as parent_id, p.name as parent_name, pr.name as product_name, pr.billing_type
     from enrolments e join students s on s.id=e.student_id join parents p on p.id=s.parent_id join products pr on pr.id=e.product_id
     ${q.where} order by lower(s.name), pr.name limit 2000`, q.params);
   res.json(rows);
@@ -464,19 +468,21 @@ function enrolBody(b) {
   const student_id = Number(b.student_id), product_id = Number(b.product_id);
   if (!student_id || !product_id) throw bad('Student and subject are required');
   const fee = num(b.monthly_fee);
-  if (!(fee >= 0 && fee <= 1000000)) throw bad('Monthly fee must be between 0 and 1,000,000');
+  if (!(fee >= 0 && fee <= 1000000)) throw bad('Fee must be between 0 and 1,000,000');
+  const hrs = b.hours_per_month === '' || b.hours_per_month == null ? null : num(b.hours_per_month);
+  if (hrs !== null && !(hrs >= 0 && hrs <= 744)) throw bad('Hours per month must be between 0 and 744');
   return [student_id, product_id, round2(fee), str(b.class_day), isDate(b.start_date) ? b.start_date : today(),
-    isDate(b.end_date) ? b.end_date : null, bool(b.active)];
+    isDate(b.end_date) ? b.end_date : null, bool(b.active), hrs === null ? null : round2(hrs)];
 }
 app.post('/api/enrolments', ah(async (req, res) => {
   const { rows } = await query(
-    'insert into enrolments(student_id,product_id,monthly_fee,class_day,start_date,end_date,active) values($1,$2,$3,$4,$5,$6,$7) returning *',
+    'insert into enrolments(student_id,product_id,monthly_fee,class_day,start_date,end_date,active,hours_per_month) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',
     enrolBody(req.body));
   res.status(201).json(rows[0]);
 }));
 app.put('/api/enrolments/:id', ah(async (req, res) => {
   const { rows } = await query(
-    'update enrolments set student_id=$1,product_id=$2,monthly_fee=$3,class_day=$4,start_date=$5,end_date=$6,active=$7 where id=$8 returning *',
+    'update enrolments set student_id=$1,product_id=$2,monthly_fee=$3,class_day=$4,start_date=$5,end_date=$6,active=$7,hours_per_month=$8 where id=$9 returning *',
     [...enrolBody(req.body), pid(req.params.id)]);
   if (!rows[0]) throw notFound();
   res.json(rows[0]);
@@ -573,12 +579,14 @@ app.get('/api/invoices', ah(async (req, res) => {
 }));
 
 // Candidates for monthly bulk generation
-async function monthlyCandidates(c, ym) {
+// What to bill for a month. Monthly-fee subjects are billed in full; hourly subjects are rate x hours, where the
+// hours come from `hoursByEnrolment` (typed on the Monthly Billing screen) or else the student's usual hours.
+async function monthlyCandidates(c, ym, hoursByEnrolment = {}) {
   const { from, to } = monthRange(ym);
   const label = monthLabel(ym);
   const rows = (await c.query(`
     select p.id as parent_id, p.name as parent_name, s.id as student_id, s.name as student_name,
-           e.product_id, pr.name as product_name, e.monthly_fee
+           e.id as enrolment_id, e.product_id, pr.name as product_name, pr.billing_type, e.monthly_fee, e.hours_per_month
     from enrolments e
       join students s on s.id=e.student_id
       join parents p on p.id=s.parent_id
@@ -594,11 +602,20 @@ async function monthlyCandidates(c, ym) {
       map.set(r.parent_id, { parent_id: r.parent_id, parent_name: r.parent_name, items: [], total: 0, already_billed: billed.has(r.parent_id) });
     }
     const g = map.get(r.parent_id);
+    const hourly = r.billing_type === 'hourly';
+    let hours = null;
+    if (hourly) {
+      const typed = hoursByEnrolment[r.enrolment_id];
+      hours = typed !== undefined && typed !== '' && typed !== null ? num(typed) : num(r.hours_per_month);
+      if (!(hours >= 0 && hours <= 744)) throw bad('Hours must be between 0 and 744');
+    }
+    const qty = hourly ? hours : 1;
     g.items.push({
-      product_id: r.product_id, student_id: r.student_id, qty: 1, unit_price: r.monthly_fee,
-      description: `${r.product_name} - ${r.student_name} (${label})`,
+      enrolment_id: r.enrolment_id, billing_type: r.billing_type, hours,
+      product_id: r.product_id, student_id: r.student_id, qty, unit_price: r.monthly_fee,
+      description: `${r.product_name} - ${r.student_name} (${label})` + (hourly ? ` - ${hours} hr${hours === 1 ? '' : 's'} @ ${r.monthly_fee.toFixed(2)}/hr` : ''),
     });
-    g.total = round2(g.total + r.monthly_fee);
+    g.total = round2(g.total + qty * r.monthly_fee);
   }
   return [...map.values()];
 }
@@ -618,8 +635,11 @@ app.post('/api/invoices/generate-monthly', ah(async (req, res) => {
     const issue = isDate(req.body.issue_date) ? req.body.issue_date : today();
     let due = isDate(req.body.due_date) ? req.body.due_date : `${ym}-${String(Math.min(s.default_due_day, 28)).padStart(2, '0')}`;
     if (due < issue) due = addDays(issue, s.payment_terms_days);
-    const cands = await monthlyCandidates(c, ym);
-    const todo = cands.filter((g) => !(g.already_billed || (only && !only.has(g.parent_id))));
+    const hoursIn = req.body.hours && typeof req.body.hours === 'object' && !Array.isArray(req.body.hours) ? req.body.hours : {};
+    const cands = await monthlyCandidates(c, ym, hoursIn);
+    // hourly subjects with 0 hours are simply left off; a parent with nothing left to bill is skipped
+    cands.forEach((g) => { g.items = g.items.filter((it) => it.qty > 0); });
+    const todo = cands.filter((g) => !(g.already_billed || (only && !only.has(g.parent_id))) && g.items.length);
     const skipped = cands.length - todo.length;
     const created = [];
     if (todo.length) {
@@ -638,7 +658,7 @@ app.post('/api/invoices/generate-monthly', ah(async (req, res) => {
       todo.forEach((g, i) => lines[i].forEach((it) => rows.push({ ...it, invoice_id: idOf.get(g.parent_id) })));
       await insertItemsBulk(c, rows);
       await c.query('select recalc_invoice(x) from unnest($1::bigint[]) as x', [ins.rows.map((r) => r.id)]);
-      todo.forEach((g) => created.push({ id: idOf.get(g.parent_id), parent_name: g.parent_name, total: g.total }));
+      todo.forEach((g) => created.push({ id: idOf.get(g.parent_id), parent_name: g.parent_name, total: round2(g.items.reduce((t, it) => t + it.qty * it.unit_price, 0)) }));
     }
     return { created, skipped };
   });
@@ -976,7 +996,7 @@ app.get('/api/reports/statement', ah(async (req, res) => {
 
 app.get('/api/reports/enrolments', ah(async (req, res) => {
   const rows = (await query(`
-    select pr.id as product_id, pr.name as product, pr.category, count(distinct e.student_id) as students, coalesce(sum(e.monthly_fee),0) as monthly_revenue
+    select pr.id as product_id, pr.name as product, pr.category, count(distinct e.student_id) as students, coalesce(sum(case when pr.billing_type='hourly' then e.monthly_fee*coalesce(e.hours_per_month,0) else e.monthly_fee end),0) as monthly_revenue
     from products pr join enrolments e on e.product_id=pr.id and e.active
     join students s on s.id=e.student_id and s.status='active'
     where pr.recurring group by pr.id order by students desc, pr.name`)).rows;

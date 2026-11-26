@@ -79,7 +79,7 @@ route('/parents/(\\d+)', async ({ args }) => {
       ${table([
     { h: 'Student', f: (s) => esc(s.name) },
     { h: 'Level', f: (s) => esc(s.level) },
-    { h: 'Subjects', f: (s) => (s.enrolments.length ? s.enrolments.map((e) => `<span class="tag">${esc(e.product_name)} · ${money(e.monthly_fee)}</span>`).join('') : '<span class="muted">None</span>') },
+    { h: 'Subjects', f: (s) => (s.enrolments.length ? s.enrolments.map((e) => `<span class="tag">${esc(e.product_name)} · ${feeText(e)}</span>`).join('') : '<span class="muted">None</span>') },
     { h: 'Status', f: (s) => statusBadge(s.status) },
     { h: '', cls: 'r', f: (s) => `<button class="btn sm" data-subj="${s.id}">Subjects</button> <button class="btn sm" data-edit="${s.id}">Edit</button>` },
   ], p.students, { empty: 'No students yet.' })}</div>
@@ -131,15 +131,15 @@ async function enrolmentsModal(student, done) {
   const root = $('#enBody', m.el);
   const render = async () => {
     const rows = await get('/enrolments?student_id=' + student.id);
-    root.innerHTML = `<div class="row between mb"><span class="muted">Monthly fees are billed from active subjects.</span><button class="btn sm primary" id="enAdd">+ Add subject</button></div>` +
+    root.innerHTML = `<div class="row between mb"><span class="muted">Monthly fees (and hourly rates x hours) are billed from active subjects.</span><button type="button" class="btn sm primary" id="enAdd">+ Add subject</button></div>` +
       table([
         { h: 'Subject', f: (r) => esc(r.product_name) },
-        { h: 'Monthly fee', cls: 'r', f: (r) => money(r.monthly_fee) },
+        { h: 'Fee', cls: 'r', f: (r) => (r.billing_type === 'hourly' ? `${money(r.monthly_fee)} / hr${r.hours_per_month ? `<div class="muted" style="font-size:12.5px">usually ${Number(r.hours_per_month)} hrs/month</div>` : ''}` : money(r.monthly_fee)) },
         { h: 'Class time', f: (r) => esc(r.class_day) },
         { h: 'Start', f: (r) => fmtDate(r.start_date) },
         { h: 'End', f: (r) => fmtDate(r.end_date) },
         { h: 'Status', f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
-        { h: '', cls: 'r nowrap', f: (r) => `<button class="btn sm" data-e="${r.id}">Edit</button> <button class="btn sm danger" data-d="${r.id}">Remove</button>` },
+        { h: '', cls: 'r nowrap', f: (r) => `<button type="button" class="btn sm" data-e="${r.id}">Edit</button> <button type="button" class="btn sm danger" data-d="${r.id}">Remove</button>` },
       ], rows, { empty: 'No subjects yet. Add the subjects this student attends.' });
     $('#enAdd', root).onclick = () => enrolForm(null);
     $$('[data-e]', root).forEach((b) => { b.onclick = () => enrolForm(rows.find((r) => r.id === Number(b.dataset.e))); });
@@ -154,21 +154,27 @@ async function enrolmentsModal(student, done) {
     const mm = openModal({
       title: e ? 'Edit subject' : 'Add subject',
       body: `<div class="form-grid">
-        ${fld('Subject *', `<select class="inp" name="product_id" ${e ? 'disabled' : ''}>${products.map((p) => `<option value="${p.id}" data-price="${p.price}" ${e && e.product_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`, 'full')}
-        ${fld(`Monthly fee (${esc(cur())}) *`, `<input class="inp" type="number" step="0.01" min="0" name="fee" value="${e ? e.monthly_fee : ''}">`)}
+        ${fld('Subject *', `<select class="inp" name="product_id" ${e ? 'disabled' : ''}>${products.map((p) => `<option value="${p.id}" data-price="${p.price}" data-type="${esc(p.billing_type)}" ${e && e.product_id === p.id ? 'selected' : ''}>${esc(p.name)}${p.billing_type === 'hourly' ? ' (by the hour)' : ''}</option>`).join('')}</select>`, 'full')}
+        ${fld(`<span id="feeLbl">Monthly fee</span> (${esc(cur())}) *`, `<input class="inp" type="number" step="0.01" min="0" name="fee" value="${e ? e.monthly_fee : ''}">`)}
+        <div class="fld-wrap" id="hrsWrap">${fld('Usual hours per month (optional)', `<input class="inp" type="number" step="0.5" min="0" max="744" name="hours" placeholder="e.g. 8" value="${e && e.hours_per_month != null ? Number(e.hours_per_month) : ''}">`)}</div>
         ${fld('Class day / time', `<input class="inp" name="class_day" placeholder="Sat 10:00-12:00" value="${esc(e && e.class_day)}">`)}
         ${fld('Start date', `<input class="inp" type="date" name="start_date" value="${esc(e ? e.start_date : todayStr())}">`)}
         ${fld('End date (optional)', `<input class="inp" type="date" name="end_date" value="${esc(e && e.end_date)}">`)}
         ${e ? fld('Status', `<select class="inp" name="active"><option value="true" ${e.active ? 'selected' : ''}>Active</option><option value="false" ${!e.active ? 'selected' : ''}>Inactive</option></select>`) : ''}
       </div>`,
       onSubmit: async (f) => {
-        const body = { student_id: student.id, product_id: e ? e.product_id : Number(f.product_id.value), monthly_fee: num(f.fee.value), class_day: f.class_day.value, start_date: f.start_date.value, end_date: f.end_date.value || null, active: e ? f.active.value === 'true' : true };
+        const body = { student_id: student.id, product_id: e ? e.product_id : Number(f.product_id.value), monthly_fee: num(f.fee.value), class_day: f.class_day.value, start_date: f.start_date.value, end_date: f.end_date.value || null, active: e ? f.active.value === 'true' : true, hours_per_month: f.hours.value === '' ? null : num(f.hours.value) };
         if (e) await put('/enrolments/' + e.id, body); else await post('/enrolments', body);
         toast('Saved'); render();
       },
     });
     const sel = mm.form.product_id;
-    const fill = () => { if (!e) mm.form.fee.value = Number(sel.selectedOptions[0].dataset.price).toFixed(2); };
+    const isHourly = () => sel.selectedOptions[0] && sel.selectedOptions[0].dataset.type === 'hourly';
+    const fill = () => {
+      if (!e) mm.form.fee.value = Number(sel.selectedOptions[0].dataset.price).toFixed(2);
+      document.getElementById('feeLbl').textContent = isHourly() ? 'Rate per hour' : 'Monthly fee';
+      document.getElementById('hrsWrap').style.display = isHourly() ? '' : 'none';
+    };
     sel.onchange = fill; fill();
   }
   const obs = new MutationObserver(() => { if (!document.body.contains(m.el)) { obs.disconnect(); done && done(); } });
@@ -209,6 +215,7 @@ route('/students', async () => {
 });
 
 // ================================================================ products
+const feeText = (e) => (e.billing_type === 'hourly' ? `${money(e.monthly_fee)}/hr` : money(e.monthly_fee));
 function productModal(p, done) {
   openModal({
     title: p ? 'Edit subject / fee' : 'Add subject / fee',
@@ -216,17 +223,20 @@ function productModal(p, done) {
       ${fld('Name *', `<input class="inp" name="name" value="${esc(p && p.name)}" placeholder="e.g. Mathematics (Form 4)">`, 'full')}
       ${fld('Code', `<input class="inp" name="code" value="${esc(p && p.code)}" placeholder="MTH-4">`)}
       ${fld('Category', `<select class="inp" name="category">${Object.entries(CATEGORY_LABEL).map(([k, v]) => `<option value="${k}" ${p && p.category === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
-      ${fld(`Default price (${esc(cur())})`, `<input class="inp" type="number" step="0.01" min="0" name="price" value="${p ? p.price : ''}">`)}
-      ${fld('Billing', `<select class="inp" name="recurring"><option value="true" ${!p || p.recurring ? 'selected' : ''}>Monthly (can be enrolled)</option><option value="false" ${p && !p.recurring ? 'selected' : ''}>One-time item</option></select>`)}
+      ${fld(`<span id="priceLbl">Default price</span> (${esc(cur())})`, `<input class="inp" type="number" step="0.01" min="0" name="price" value="${p ? p.price : ''}">`)}
+      ${fld('Billing', `<select class="inp" name="billing"><option value="monthly" ${!p || (p.recurring && p.billing_type !== 'hourly') ? 'selected' : ''}>Monthly fee (can be enrolled)</option><option value="hourly" ${p && p.billing_type === 'hourly' ? 'selected' : ''}>By the hour (can be enrolled)</option><option value="once" ${p && !p.recurring ? 'selected' : ''}>One-time item</option></select>`)}
       ${fld('Description', `<input class="inp" name="description" value="${esc(p && p.description)}">`, 'full')}
       ${fld('Status', `<select class="inp" name="active"><option value="true" ${!p || p.active ? 'selected' : ''}>Active</option><option value="false" ${p && !p.active ? 'selected' : ''}>Inactive</option></select>`)}
     </div>`,
     onSubmit: async (f) => {
-      const body = { name: f.name.value, code: f.code.value, category: f.category.value, price: num(f.price.value), recurring: f.recurring.value === 'true', description: f.description.value, active: f.active.value === 'true' };
+      const body = { name: f.name.value, code: f.code.value, category: f.category.value, price: num(f.price.value), recurring: f.billing.value !== 'once', billing_type: f.billing.value === 'hourly' ? 'hourly' : 'monthly', description: f.description.value, active: f.active.value === 'true' };
       if (p) await put('/products/' + p.id, body); else await post('/products', body);
       toast('Saved'); done && done();
     },
   });
+  const pm = document.querySelector('.modal select[name="billing"]');
+  const setLbl = () => { const l = document.getElementById('priceLbl'); if (l && pm) l.textContent = pm.value === 'hourly' ? 'Rate per hour' : 'Default price'; };
+  if (pm) { pm.onchange = setLbl; setLbl(); }
 }
 
 route('/products', async () => {
@@ -244,8 +254,8 @@ route('/products', async () => {
       { h: 'Code', f: (r) => esc(r.code) },
       { h: 'Name', f: (r) => `<b>${esc(r.name)}</b>${r.description ? `<div class="muted" style="font-size:12.5px">${esc(r.description)}</div>` : ''}` },
       { h: 'Category', f: (r) => esc(CATEGORY_LABEL[r.category]) },
-      { h: 'Billing', f: (r) => (r.recurring ? 'Monthly' : 'One-time') },
-      { h: 'Price', cls: 'r', f: (r) => money(r.price) },
+      { h: 'Billing', f: (r) => (!r.recurring ? 'One-time' : r.billing_type === 'hourly' ? 'By the hour' : 'Monthly') },
+      { h: 'Price', cls: 'r', f: (r) => (r.billing_type === 'hourly' ? `${money(r.price)} / hr` : money(r.price)) },
       { h: 'Status', f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
       { h: '', cls: 'r nowrap', f: (r) => `<button class="btn sm" data-e="${r.id}">Edit</button> <button class="btn sm danger" data-d="${r.id}">Delete</button>` },
     ], rows, { empty: 'No products yet.' });

@@ -7,11 +7,11 @@ Node.js + Express backend · plain HTML/JS frontend (no build step) · Supabase 
 
 | Area | Features |
 |---|---|
-| **Monthly Billing** | One click creates the month's invoices for every active student. Siblings are combined into **one invoice per parent**. Safe to re-run: parents already billed are skipped. |
+| **Monthly Billing** | One click creates the month's invoices for every active student (for subjects billed by the hour, type the hours attended; rate × hours). Siblings are combined into **one invoice per parent**. Safe to re-run: parents already billed are skipped. |
 | **Invoices** | Manual invoices (registration, modules, exams…), line items, discount, edit, void, print / save as PDF (A5 or A4), WhatsApp reminder link |
 | **Payments & Receipts** | Record cash / DuitNow / bank transfer / cheque / card / e-wallet. One payment can settle several invoices (oldest first or manual split). Leftover money is kept as an advance. Void a payment and invoices re-open automatically. Printable receipt. |
 | **Parents & Students** | Parent = the billed person; each parent has students; each student has enrolments (subject, monthly fee, class day, start/end date) |
-| **Subjects & Fees** | Product catalogue: monthly subjects and one-off fees. 15 common Malaysian subjects pre-loaded (edit prices to yours). |
+| **Subjects & Fees** | Product catalogue: monthly subjects, **subjects billed by the hour**, and one-off fees. 15 common Malaysian subjects pre-loaded (edit prices to yours). |
 | **Reports** | Monthly fee status (who has paid), Sales & collections (daily / monthly), Payments received by method, Outstanding with ageing, Revenue by subject, Enrolment summary, Parent statement. All export to CSV and print. |
 | **Dashboard** | Billed / collected / outstanding / overdue, 12-month chart, recent payments, overdue list |
 | **Admin** | Company details and bank info on documents, invoice/receipt prefixes, A4/A5 paper, due-date rules, staff accounts (admin or staff role) |
@@ -87,3 +87,11 @@ The setup page saves your connection to `data/config.json` (kept out of git). `n
 - **Render free plan sleeps after 15 minutes without visitors**, and the next visit waits roughly 30-60 seconds for it to wake up. Two fixes: upgrade the Render service to the paid **Starter** plan, or use a free uptime monitor (for example UptimeRobot) to open `https://YOUR-APP.onrender.com/healthz` every 5 minutes so it never sleeps. One always-on free service fits inside Render's free monthly hours.
 - Use the Supabase **Session pooler** connection string (see the setup steps above).
 - The app already caches its pages and scripts in the browser, compresses everything it sends, keeps database connections open, and creates a whole month of invoices in a few database calls instead of hundreds.
+
+## Subjects billed by the hour
+
+- In **Subjects & Fees**, set *Billing* to **By the hour**; the price is then the rate per hour.
+- When you add the subject to a student you can change the rate for that student and save their **usual hours per month** (optional).
+- On **Monthly Billing**, each hourly subject has an hours box (pre-filled with the usual hours). Type the real hours for the month; totals update as you type. Hourly subjects left at 0 hours are not invoiced, and a parent with nothing left to bill is skipped. Run billing again later for parents whose hours came in late.
+- The invoice line reads e.g. *Mathematics - Ali (Dec 2026) - 6.5 hrs @ 40.00/hr*, quantity 6.5 × RM40.00.
+- Existing databases are upgraded automatically when the new version starts (two columns are added); nothing needs to be run by hand.
