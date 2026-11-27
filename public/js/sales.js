@@ -132,7 +132,7 @@ function receiptSheet(p) {
       <tbody>${p.allocations.map((a) => `<tr><td>${esc(a.number)}</td><td>${a.period_month ? monthLabel(a.period_month) : '-'}</td><td class="r">${money(a.amount)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${p.unallocated > 0 && p.status === 'valid' ? `<div class="note">Advance payment carried forward: <b>${esc(s.currency)} ${money(p.unallocated)}</b></div>` : ''}
     ${p.notes ? `<div class="note"><b>Notes</b><br>${esc(p.notes)}</div>` : ''}
-    <div class="sign"><div>Received by</div><div>Parent / Guardian</div></div>
+    <div class="sign"><div><span class="sname">${esc(s.company_name)}</span>Received by</div><div><span class="sname">${esc(p.parent_name)}</span>Parent / Guardian</div></div>
     <div class="foot">This is a computer generated receipt.</div>
   </div>`;
 }
