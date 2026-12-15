@@ -717,6 +717,25 @@ app.post('/api/invoices/:id/void', ah(async (req, res) => {
   res.json(await getInvoice(id));
 }));
 
+// Permanently delete a VOID invoice (admin only). Its items go with it; allocations left over from voided payments are cleared.
+app.delete('/api/invoices/:id', adminOnly, ah(async (req, res) => {
+  const id = pid(req.params.id);
+  let number = '';
+  await tx(async (c) => {
+    const cur = (await c.query('select * from invoices where id=$1 for update', [id])).rows[0];
+    if (!cur) throw notFound('Invoice not found');
+    if (cur.status !== 'void') throw bad('Only a void invoice can be deleted. Void it first.');
+    const live = (await c.query(`select count(*)::int n from payment_allocations a join payments p on p.id=a.payment_id
+      where a.invoice_id=$1 and p.status='valid'`, [id])).rows[0].n;
+    if (live) throw bad('This invoice still has payments. Void those payments first.');
+    number = cur.number;
+    await c.query('delete from payment_allocations where invoice_id=$1', [id]);
+    await c.query('delete from invoices where id=$1', [id]);
+  });
+  await audit({ user_id: req.user.id, user_email: req.user.email, action: 'DELETE INVOICE', path: '/api/invoices/' + id, status: 200, ip: req.ip, detail: 'Deleted void invoice ' + number });
+  res.json({ ok: true });
+}));
+
 // ------------------------------------------------------------------ payments
 // Validate and insert allocations for a payment. `available` = money still unallocated on the payment.
 async function allocate(c, paymentId, parentId, allocs, available) {

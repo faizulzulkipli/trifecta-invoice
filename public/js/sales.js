@@ -132,7 +132,7 @@ function receiptSheet(p) {
       <tbody>${p.allocations.map((a) => `<tr><td>${esc(a.number)}</td><td>${a.period_month ? monthLabel(a.period_month) : '-'}</td><td class="r">${money(a.amount)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${p.unallocated > 0 && p.status === 'valid' ? `<div class="note">Advance payment carried forward: <b>${esc(s.currency)} ${money(p.unallocated)}</b></div>` : ''}
     ${p.notes ? `<div class="note"><b>Notes</b><br>${esc(p.notes)}</div>` : ''}
-    <div class="sign"><div>Received by</div><div>Parent / Guardian</div></div>
+    <div class="sign"><div><span class="sname">${esc(s.company_name)}</span>Received by</div><div><span class="sname">${esc(p.parent_name)}</span>Parent / Guardian</div></div>
     <div class="foot">This is a computer generated receipt.</div>
   </div>`;
 }
@@ -195,8 +195,14 @@ route('/invoices/(\\d+)', async ({ args }) => {
         ${wa && inv.status !== 'void' ? `<a class="btn" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
         <button class="btn" id="printBtn">Print / Save PDF</button>
         ${inv.status !== 'void' ? '<button class="btn danger" id="voidBtn">Void</button>' : ''}
+        ${inv.status === 'void' && state.user && state.user.role === 'admin' ? '<button class="btn danger" id="delBtn">Delete</button>' : ''}
       </div></div>
     ${invoiceSheet(inv)}`);
+  const dl = $('#delBtn');
+  if (dl) dl.onclick = async () => {
+    if (!(await confirmBox(`Permanently delete void invoice ${inv.number}? It will be removed from the system and cannot be recovered.`, { okText: 'Delete invoice', danger: true }))) return;
+    try { await del(`/invoices/${inv.id}`); toast('Invoice deleted'); location.hash = '#/invoices'; } catch (e) { toast(e.message, true); }
+  };
   $('#printBtn').onclick = () => window.print();
   const v = $('#voidBtn');
   if (v) v.onclick = async () => {
