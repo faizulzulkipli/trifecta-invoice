@@ -416,6 +416,10 @@ function createMockDb() {
     }
 
     // Products
+    if (low.startsWith('select price from products where id=$1')) {
+      const p = db.products.find((x) => x.id === Number(params[0]));
+      return { rows: p ? [{ price: p.price }] : [] };
+    }
     if (low.startsWith('select * from products ')) {
       let rows = db.products.map(clone);
       const qVal = getParamAfter(sql, /name ilike \$(\d+)/i, params);
@@ -440,6 +444,17 @@ function createMockDb() {
       if (code && db.products.some((x) => x.id !== p.id && x.code === code)) throw duplicateError('Duplicate product code');
       Object.assign(p, { code, name: params[1], category: params[2], recurring: params[3], price: params[4], description: params[5], active: params[6], billing_type: params[7], updated_at: new Date().toISOString() });
       return { rows: [clone(p)] };
+    }
+    if (low.startsWith('update enrolments set monthly_fee=$1 where product_id=$2 and monthly_fee=$3')) {
+      const [newFee, productId, oldFee] = params;
+      let count = 0;
+      for (const e of db.enrolments) {
+        if (e.product_id === Number(productId) && round2(e.monthly_fee) === round2(oldFee)) {
+          e.monthly_fee = round2(newFee);
+          count++;
+        }
+      }
+      return { rows: [], rowCount: count };
     }
     if (low.includes('from invoice_items where product_id=$1') && low.includes('from enrolments where product_id=$1')) {
       const id = Number(params[0]);

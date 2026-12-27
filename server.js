@@ -441,11 +441,27 @@ app.post('/api/products', ah(async (req, res) => {
   res.status(201).json(rows[0]);
 }));
 app.put('/api/products/:id', ah(async (req, res) => {
-  const { rows } = await query(
-    'update products set code=$1,name=$2,category=$3,recurring=$4,price=$5,description=$6,active=$7,billing_type=$8,updated_at=now() where id=$9 returning *',
-    [...productBody(req.body), pid(req.params.id)]);
-  if (!rows[0]) throw notFound();
-  res.json(rows[0]);
+  const id = pid(req.params.id);
+  const vals = productBody(req.body);
+  const newPrice = vals[4];
+  const applyToEnrolments = bool(req.body.apply_to_enrolments, false);
+  const out = await tx(async (c) => {
+    const cur = (await c.query('select price from products where id=$1 for update', [id])).rows[0];
+    if (!cur) throw notFound();
+    const oldPrice = round2(cur.price);
+    const { rows } = await c.query(
+      'update products set code=$1,name=$2,category=$3,recurring=$4,price=$5,description=$6,active=$7,billing_type=$8,updated_at=now() where id=$9 returning *',
+      [...vals, id]);
+    let enrolments_updated = 0;
+    if (applyToEnrolments && newPrice !== oldPrice) {
+      const r = await c.query(
+        'update enrolments set monthly_fee=$1 where product_id=$2 and monthly_fee=$3',
+        [newPrice, id, oldPrice]);
+      enrolments_updated = r.rowCount || 0;
+    }
+    return { ...rows[0], enrolments_updated };
+  });
+  res.json(out);
 }));
 app.delete('/api/products/:id', ah(async (req, res) => {
   const id = pid(req.params.id);

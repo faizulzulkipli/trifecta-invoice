@@ -284,11 +284,13 @@ function productModal(p, done) {
       ${fld('Billing', `<select class="inp" name="billing"><option value="monthly" ${!p || (p.recurring && p.billing_type !== 'hourly') ? 'selected' : ''}>Monthly fee (can be enrolled)</option><option value="hourly" ${p && p.billing_type === 'hourly' ? 'selected' : ''}>By the hour (can be enrolled)</option><option value="once" ${p && !p.recurring ? 'selected' : ''}>One-time item</option></select>`)}
       ${fld('Description', `<input class="inp" name="description" value="${esc(p && p.description)}">`, 'full')}
       ${fld('Status', `<select class="inp" name="active"><option value="true" ${!p || p.active ? 'selected' : ''}>Active</option><option value="false" ${p && !p.active ? 'selected' : ''}>Inactive</option></select>`)}
+      ${p ? `<label class="check full"><input type="checkbox" name="applyAll" checked><span>If the price changes, also update students currently paying the old price (${esc(rm(p.price))}). Students with a different or discounted fee are not changed.</span></label>` : ''}
     </div>`,
     onSubmit: async (f) => {
       const body = { name: f.name.value, code: f.code.value, category: f.category.value, price: num(f.price.value), recurring: f.billing.value !== 'once', billing_type: f.billing.value === 'hourly' ? 'hourly' : 'monthly', description: f.description.value, active: f.active.value === 'true' };
-      if (p) await put('/products/' + p.id, body); else await post('/products', body);
-      toast('Saved'); done && done();
+      if (p) body.apply_to_enrolments = f.applyAll.checked;
+      const saved = p ? await put('/products/' + p.id, body) : await post('/products', body);
+      toast(saved && saved.enrolments_updated > 0 ? `Saved. ${saved.enrolments_updated} student fee(s) updated` : 'Saved'); done && done();
     },
   });
   const pm = document.querySelector('.modal select[name="billing"]');
