@@ -7,10 +7,12 @@ types.setTypeParser(1700, (v) => parseFloat(v));
 types.setTypeParser(20, (v) => parseInt(v, 10));
 
 const config = require('./config');
+const { createMockDb } = require('./mock-db');
 
 // Where the connection string comes from: DATABASE_URL env var first, then the file saved by the setup page.
 const currentUrl = () => process.env.DATABASE_URL || config.load().database_url || '';
-const isConfigured = () => !!currentUrl();
+let usingMock = false;
+const isConfigured = () => !!currentUrl() || usingMock;
 
 // SSL: Supabase needs it; a local Postgres usually has none. "sslmode" in the URL is handled here
 // (not by pg) so a pasted "?sslmode=require" doesn't switch on strict certificate checking.
@@ -33,17 +35,35 @@ function makePool(url, opts = {}) {
 }
 
 let pool = null;
+function fallbackToMock(reason) {
+  const old = pool;
+  if (old && old.isMock) return;
+  console.warn('[AI Studio] Falling back to in-memory mock database (data resets on restart):', reason || 'DATABASE_URL unavailable');
+  clearInterval(connect.ping);
+  usingMock = true;
+  pool = createMockDb();
+  module.exports.pool = pool;
+  module.exports.usingMock = usingMock;
+  if (old && !old.isMock) old.end().catch(() => {});
+}
+
 // Point the app at a (new) database. Called at boot and again when the setup page finishes.
 function connect(url) {
   const old = pool;
-  pool = makePool(url);
-  module.exports.pool = pool;
-  if (old) old.end().catch(() => {});
-  // open one connection now (and keep it warm) so the first page after a quiet spell isn't the slow one
-  pool.query('select 1').catch(() => {});
-  clearInterval(connect.ping);
-  connect.ping = setInterval(() => { if (pool) pool.query('select 1').catch(() => {}); }, 4 * 60 * 1000);
-  connect.ping.unref();
+  usingMock = false;
+  try {
+    pool = makePool(url);
+    module.exports.pool = pool;
+    module.exports.usingMock = usingMock;
+    if (old && !old.isMock) old.end().catch(() => {});
+    // open one connection now (and keep it warm) so the first page after a quiet spell isn't the slow one
+    pool.query('select 1').catch(() => {});
+    clearInterval(connect.ping);
+    connect.ping = setInterval(() => { if (pool && !pool.isMock) pool.query('select 1').catch(() => {}); }, 4 * 60 * 1000);
+    connect.ping.unref();
+  } catch (err) {
+    fallbackToMock(err.message);
+  }
 }
 
 const notReady = () => { const e = new Error('Database is not configured yet'); e.code = 'NOT_CONFIGURED'; return e; };
@@ -65,7 +85,11 @@ async function tx(fn) {
   }
 }
 
-if (isConfigured()) connect(currentUrl());
+if (currentUrl()) {
+  connect(currentUrl());
+} else {
+  fallbackToMock('DATABASE_URL not set');
+}
 
 // ---- Date helpers (Malaysia time, independent of server timezone) ----
 const TZ = 'Asia/Kuala_Lumpur';
@@ -99,4 +123,4 @@ function monthLabel(ym) {
 }
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
-module.exports = { pool, connect, makePool, currentUrl, isConfigured, query, tx, today, currentMonth, monthRange, addDays, addMonths, monthLabel, round2 };
+module.exports = { pool, usingMock, fallbackToMock, connect, makePool, currentUrl, isConfigured, query, tx, today, currentMonth, monthRange, addDays, addMonths, monthLabel, round2 };

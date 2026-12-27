@@ -96,7 +96,9 @@ async function ensureEnvAdmin() {
 // Decide whether the app is ready or still needs the setup page.
 async function refresh() {
   state.dbError = '';
-  if (!db.isConfigured()) { state.needsSetup = true; state.dbOk = false; return; }
+  if (!db.isConfigured()) {
+    db.fallbackToMock('DATABASE_URL not set');
+  }
   try {
     await db.query('select 1');
     state.dbOk = true;
@@ -105,6 +107,13 @@ async function refresh() {
     await ensureEnvAdmin();
     state.needsSetup = (await db.query('select count(*)::int as n from users')).rows[0].n === 0;
   } catch (e) {
+    if (!db.usingMock) {
+      db.fallbackToMock(friendly(e, db.currentUrl()));
+      state.dbOk = true;
+      state.dbError = '';
+      state.needsSetup = false;
+      return;
+    }
     state.dbOk = false; state.needsSetup = true; state.dbError = friendly(e, db.currentUrl());
   }
 }

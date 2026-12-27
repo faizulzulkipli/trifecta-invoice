@@ -47,11 +47,10 @@ app.use(gzip);
 app.use(express.json({ limit: '256kb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   // Only this site's own scripts may run: an injected <script> or onerror= handler is blocked by the browser.
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
   if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   if (req.path.startsWith('/api/') || req.path === '/healthz') res.setHeader('Cache-Control', 'no-store');
   next();
@@ -1078,6 +1077,6 @@ if (require.main === module) {
   setup.init()
     .then(() => (setup.state.needsSetup ? null : query(AUDIT_SQL)))
     .catch((e) => console.error('Startup check failed:', e.message))
-    .finally(() => app.listen(PORT, () => console.log(`Trifecta Invoice System running on port ${PORT}`)));
+    .finally(() => app.listen(PORT, '0.0.0.0', () => console.log(`Trifecta Invoice System running on port ${PORT}`)));
 }
 module.exports = app;

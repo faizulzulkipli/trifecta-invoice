@@ -192,25 +192,82 @@ route('/students', async () => {
       <button class="btn" id="csv">Export CSV</button></div>
       <div id="list"><div class="empty">Loading…</div></div></div>`);
   let rows = [];
-  const load = async () => {
-    rows = await get('/students' + qs({ q: $('#fq').value, status: $('#fs').value }));
+  let sort = { key: 'name', dir: 'asc' };
+  const levelRank = (lv) => {
+    const s = String(lv || '').trim();
+    if (!s) return 9999;
+    const i = LEVELS.findIndex((x) => x.toLowerCase() === s.toLowerCase());
+    if (i >= 0) return i;
+    const m = /^standard\s*(\d+)/i.exec(s);
+    if (m) return 0.5 + Number(m[1]);
+    const f = /^form\s*(\d+)/i.exec(s);
+    if (f) return 6.5 + Number(f[1]);
+    return 1000;
+  };
+  const getSorted = () => {
+    const mul = sort.dir === 'desc' ? -1 : 1;
+    const cmpText = (a, b) => {
+      const sa = String(a || '').trim();
+      const sb = String(b || '').trim();
+      if (!sa && !sb) return 0;
+      if (!sa) return 1;
+      if (!sb) return -1;
+      return sa.localeCompare(sb, undefined, { sensitivity: 'base', numeric: true });
+    };
+    return [...rows].sort((a, b) => {
+      let c = 0;
+      if (sort.key === 'level') {
+        const ra = levelRank(a.level), rb = levelRank(b.level);
+        if (ra === 9999 && rb !== 9999) return 1;
+        if (rb === 9999 && ra !== 9999) return -1;
+        c = ra !== rb ? ra - rb : cmpText(a.level, b.level);
+      } else if (sort.key === 'parent_name') {
+        c = cmpText(a.parent_name, b.parent_name);
+      } else if (sort.key === 'subjects') {
+        const sa = String(a.subjects || '').trim();
+        const sb = String(b.subjects || '').trim();
+        if (!sa && sb) return 1;
+        if (sa && !sb) return -1;
+        c = cmpText(sa, sb);
+      } else {
+        c = cmpText(a.name, b.name);
+      }
+      if (c !== 0) return c * mul;
+      return cmpText(a.name, b.name);
+    });
+  };
+  const render = () => {
+    const sorted = getSorted();
     $('#list').innerHTML = table([
-      { h: 'Student', f: (r) => esc(r.name) },
-      { h: 'Parent', f: (r) => `<a href="#/parents/${r.parent_id}">${esc(r.parent_name)}</a>` },
-      { h: 'Level', f: (r) => esc(r.level) },
-      { h: 'Subjects', f: (r) => (r.subjects ? esc(r.subjects) : '<span class="muted">None</span>') },
+      { h: 'Student', sort: 'name', f: (r) => esc(r.name) },
+      { h: 'Parent', sort: 'parent_name', f: (r) => `<a href="#/parents/${r.parent_id}">${esc(r.parent_name)}</a>` },
+      { h: 'Level', sort: 'level', f: (r) => esc(r.level) },
+      { h: 'Subjects', sort: 'subjects', f: (r) => (r.subjects ? esc(r.subjects) : '<span class="muted">None</span>') },
       { h: 'Monthly fee', cls: 'r', f: (r) => money(r.monthly_total) },
       { h: 'Status', f: (r) => statusBadge(r.status) },
       { h: '', cls: 'r nowrap', f: (r) => `<button class="btn sm" data-subj="${r.id}">Subjects</button> <button class="btn sm" data-edit="${r.id}">Edit</button>` },
-    ], rows, { empty: 'No students found.' });
-    $$('[data-edit]').forEach((b) => { b.onclick = () => studentModal(rows.find((s) => s.id === Number(b.dataset.edit)), null, load); });
-    $$('[data-subj]').forEach((b) => { b.onclick = () => enrolmentsModal(rows.find((s) => s.id === Number(b.dataset.subj)), load); });
+    ], sorted, { empty: 'No students found.', sort });
+    const toggleSort = (key) => {
+      if (sort.key === key) sort.dir = sort.dir === 'asc' ? 'desc' : 'asc';
+      else sort = { key, dir: 'asc' };
+      render();
+    };
+    $$('th[data-sort]', $('#list')).forEach((th) => {
+      th.onclick = () => toggleSort(th.dataset.sort);
+      th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSort(th.dataset.sort); } };
+    });
+    $$('[data-edit]', $('#list')).forEach((b) => { b.onclick = () => studentModal(rows.find((s) => s.id === Number(b.dataset.edit)), null, load); });
+    $$('[data-subj]', $('#list')).forEach((b) => { b.onclick = () => enrolmentsModal(rows.find((s) => s.id === Number(b.dataset.subj)), load); });
+  };
+  const load = async () => {
+    rows = await get('/students' + qs({ q: $('#fq').value, status: $('#fs').value }));
+    render();
   };
   const run = () => load().catch((e) => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   $('#fq').oninput = debounce(run); $('#fs').onchange = run;
   $('#addBtn').onclick = () => studentModal(null, null, run);
   $('#csv').onclick = () => downloadCSV('students.csv', ['Student', 'Parent', 'Parent phone', 'Level', 'School', 'Subjects', 'Monthly fee', 'Status'],
-    rows.map((r) => [r.name, r.parent_name, r.parent_phone, r.level, r.school, r.subjects, r.monthly_total, r.status]));
+    getSorted().map((r) => [r.name, r.parent_name, r.parent_phone, r.level, r.school, r.subjects, r.monthly_total, r.status]));
   run();
 });
 

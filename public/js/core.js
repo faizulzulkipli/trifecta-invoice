@@ -123,7 +123,14 @@ function confirmBox(message, { okText = 'Confirm', danger = false, title = 'Plea
 // ---------------------------------------------------------------- ui: tables / csv / pickers
 function table(cols, rows, opts = {}) {
   if (!rows.length) return `<div class="empty">${esc(opts.empty || 'Nothing to show yet.')}</div>`;
-  const head = cols.map((c) => `<th class="${c.cls || ''}">${esc(c.h)}</th>`).join('');
+  const sort = opts.sort || null;
+  const head = cols.map((c) => {
+    if (!c.sort || !sort) return `<th class="${c.cls || ''}">${esc(c.h)}</th>`;
+    const active = sort.key === c.sort;
+    const aria = active ? (sort.dir === 'desc' ? 'descending' : 'ascending') : 'none';
+    const arrow = active ? (sort.dir === 'desc' ? '▼' : '▲') : '↕';
+    return `<th class="${c.cls || ''} sortable${active ? ' sorted' : ''}" data-sort="${esc(c.sort)}" aria-sort="${aria}" tabindex="0">${esc(c.h)}<span class="sort-ind" aria-hidden="true">${arrow}</span></th>`;
+  }).join('');
   const body = rows.map((r) => {
     const href = opts.href ? opts.href(r) : '';
     return `<tr ${href ? `data-href="${esc(href)}"` : ''}>${cols.map((c) => `<td class="${c.cls || ''}">${c.f(r)}</td>`).join('')}</tr>`;
