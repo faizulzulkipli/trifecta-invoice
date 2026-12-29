@@ -145,6 +145,36 @@ const adminOnly = (req, res, next) =>
 const AUDIT_SQL = `alter table settings add column if not exists payment_qr text default '';
   alter table products add column if not exists billing_type text not null default 'monthly' check (billing_type in ('monthly','hourly'));
   alter table enrolments add column if not exists hours_per_month numeric(6,2);
+  alter table invoices add column if not exists ref_commission numeric(12,2) not null default 0;
+  create or replace function recalc_invoice(p_id bigint) returns void
+  language plpgsql as $$
+  declare
+    v_status text;
+    v_sub numeric(12,2);
+    v_disc numeric(12,2);
+    v_ref numeric(12,2);
+    v_total numeric(12,2);
+    v_paid numeric(12,2);
+  begin
+    select status, discount, coalesce(ref_commission, 0) into v_status, v_disc, v_ref from invoices where id = p_id;
+    if v_status is null or v_status = 'void' then return; end if;
+    select coalesce(sum(amount), 0) into v_sub from invoice_items where invoice_id = p_id;
+    select coalesce(sum(a.amount), 0) into v_paid
+      from payment_allocations a
+      join payments p on p.id = a.payment_id
+     where a.invoice_id = p_id and p.status = 'valid';
+    v_total := greatest(v_sub - v_disc - v_ref, 0);
+    update invoices set
+      subtotal    = v_sub,
+      total       = v_total,
+      amount_paid = v_paid,
+      balance     = v_total - v_paid,
+      status      = case when v_paid >= v_total then 'paid'
+                         when v_paid > 0 then 'partial'
+                         else 'unpaid' end,
+      updated_at  = now()
+    where id = p_id;
+  end $$;
   create table if not exists audit_log (
   id bigint generated always as identity primary key,
   at timestamptz not null default now(),
@@ -549,12 +579,13 @@ async function createInvoice(c, d, userId) {
   if (!parent) throw bad('Please choose a parent');
   const items = normItems(d.items);
   const discount = round2(Math.max(num(d.discount), 0));
-  if (discount > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Discount cannot be more than the invoice subtotal');
+  const ref_commission = round2(Math.max(num(d.ref_commission), 0));
+  if (round2(discount + ref_commission) > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Total discount and ref commission cannot be more than the invoice subtotal');
   const period = d.period_month && isMonth(d.period_month.slice(0, 7)) ? d.period_month.slice(0, 7) + '-01' : null;
   const r = await c.query(
-    `insert into invoices(number,parent_id,issue_date,due_date,period_month,source,discount,notes,created_by)
-     values(next_doc_no('invoice',$3::date),$1,$3,$2,$4,$5,$6,$7,$8) returning id`,
-    [parent, due, issue, period, d.source === 'auto' ? 'auto' : 'manual', discount, str(d.notes), userId]);
+    `insert into invoices(number,parent_id,issue_date,due_date,period_month,source,discount,ref_commission,notes,created_by)
+     values(next_doc_no('invoice',$3::date),$1,$3,$2,$4,$5,$6,$7,$8,$9) returning id`,
+    [parent, due, issue, period, d.source === 'auto' ? 'auto' : 'manual', discount, ref_commission, str(d.notes), userId]);
   const id = r.rows[0].id;
   await insertItems(c, id, items);
   await c.query('select recalc_invoice($1)', [id]);
@@ -669,8 +700,8 @@ app.post('/api/invoices/generate-monthly', ah(async (req, res) => {
       const numbers = todo.map((g, i) => `${nn.prefix}-${issue.slice(0, 4)}-${String(nn.first + i).padStart(5, '0')}`);
       const lines = todo.map((g) => normItems(g.items));
       const ins = await c.query(
-        `insert into invoices(number,parent_id,issue_date,due_date,period_month,source,discount,notes,created_by)
-         select t.n, t.p, $3::date, $4::date, $5::date, 'auto', 0, ''::text, $6::bigint from unnest($1::text[], $2::bigint[]) as t(n, p)
+        `insert into invoices(number,parent_id,issue_date,due_date,period_month,source,discount,ref_commission,notes,created_by)
+         select t.n, t.p, $3::date, $4::date, $5::date, 'auto', 0, 0, ''::text, $6::bigint from unnest($1::text[], $2::bigint[]) as t(n, p)
          returning id, parent_id`, [numbers, todo.map((g) => g.parent_id), issue, due, from, req.user.id]);
       const idOf = new Map(ins.rows.map((r) => [r.parent_id, r.id]));
       const rows = [];
@@ -706,9 +737,10 @@ app.put('/api/invoices/:id', ah(async (req, res) => {
     if (due < issue) throw bad('Due date cannot be before the issue date');
     const items = normItems(req.body.items);
     const discount = round2(Math.max(num(req.body.discount), 0));
-    if (discount > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Discount cannot be more than the invoice subtotal');
-    await c.query('update invoices set issue_date=$1,due_date=$2,discount=$3,notes=$4 where id=$5',
-      [issue, due, discount, str(req.body.notes), id]);
+    const ref_commission = round2(Math.max(num(req.body.ref_commission), 0));
+    if (round2(discount + ref_commission) > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Total discount and ref commission cannot be more than the invoice subtotal');
+    await c.query('update invoices set issue_date=$1,due_date=$2,discount=$3,ref_commission=$4,notes=$5 where id=$6',
+      [issue, due, discount, ref_commission, str(req.body.notes), id]);
     await c.query('delete from invoice_items where invoice_id=$1', [id]);
     await insertItems(c, id, items);
     await c.query('select recalc_invoice($1)', [id]);

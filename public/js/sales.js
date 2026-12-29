@@ -108,6 +108,7 @@ function invoiceSheet(inv) {
     <div class="tot">
       <div><span>Subtotal</span><span>${money(inv.subtotal)}</span></div>
       ${inv.discount > 0 ? `<div><span>Discount</span><span>- ${money(inv.discount)}</span></div>` : ''}
+      ${inv.ref_commission > 0 ? `<div><span>Ref Commission</span><span>- ${money(inv.ref_commission)}</span></div>` : ''}
       <div class="gt"><span>Total</span><span>${esc(s.currency)} ${money(inv.total)}</span></div>
       ${validPays.length ? `<div><span>Paid</span><span>${money(inv.amount_paid)}</span></div><div class="gt" style="border-top:1px solid #111"><span>Balance due</span><span>${esc(s.currency)} ${money(inv.balance)}</span></div>` : ''}
     </div>
@@ -245,6 +246,7 @@ async function invoiceFormPage({ args, params }) {
           <div class="grow" style="max-width:520px"><label class="fld">Notes (shown on invoice)</label><textarea class="inp" id="notes">${esc(inv ? inv.notes : '')}</textarea></div>
           <div class="totals"><div><span>Subtotal</span><b id="tSub">0.00</b></div>
             <div><span>Discount (${esc(cur())})</span><input class="inp" id="disc" type="number" min="0" step="0.01" style="width:120px;text-align:right" value="${inv ? inv.discount : 0}"></div>
+            <div><span>Ref Commission (${esc(cur())})</span><input class="inp" id="refComm" type="number" min="0" step="0.01" style="width:120px;text-align:right" value="${inv ? (inv.ref_commission || 0) : 0}"></div>
             <div class="grand"><span>Total</span><span id="tTot">0.00</span></div></div>
         </div>
       </div>
@@ -258,8 +260,9 @@ async function invoiceFormPage({ args, params }) {
   function recalc() {
     const sub = round2(items.reduce((s, it) => s + num(it.qty) * num(it.unit_price), 0));
     const disc = Math.max(num($('#disc').value), 0);
+    const refComm = Math.max(num($('#refComm').value), 0);
     $('#tSub').textContent = money(sub);
-    $('#tTot').textContent = money(Math.max(sub - disc, 0));
+    $('#tTot').textContent = money(Math.max(sub - disc - refComm, 0));
     $$('[data-amt]', rowsEl).forEach((el) => { const it = items[el.dataset.amt]; el.textContent = money(num(it.qty) * num(it.unit_price)); });
   }
   function renderRows() {
@@ -305,6 +308,7 @@ async function invoiceFormPage({ args, params }) {
   });
   $('#addRow').onclick = () => { items.push({ product_id: '', student_id: '', description: '', qty: 1, unit_price: 0 }); renderRows(); };
   $('#disc').oninput = recalc;
+  $('#refComm').oninput = recalc;
 
   async function loadParent() {
     parentId = parentPickerValue($('#parentIn'), parents);
@@ -336,7 +340,7 @@ async function invoiceFormPage({ args, params }) {
       if (!parentId) throw new Error('Please choose a parent from the list');
       const payload = {
         parent_id: parentId, issue_date: $('#issue').value, due_date: $('#due').value,
-        period_month: inv ? undefined : ($('#period').value || null), discount: num($('#disc').value), notes: $('#notes').value,
+        period_month: inv ? undefined : ($('#period').value || null), discount: num($('#disc').value), ref_commission: num($('#refComm').value), notes: $('#notes').value,
         items: items.filter((it) => it.description.trim() || num(it.unit_price) !== 0).map((it) => ({
           product_id: it.product_id || null, student_id: it.student_id || null, description: it.description, qty: num(it.qty) || 1, unit_price: num(it.unit_price),
         })),

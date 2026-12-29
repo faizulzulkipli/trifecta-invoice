@@ -137,6 +137,7 @@ create table if not exists invoices (
   status       text not null default 'unpaid' check (status in ('unpaid','partial','paid','void')),
   subtotal     numeric(12,2) not null default 0,
   discount     numeric(12,2) not null default 0,
+  ref_commission numeric(12,2) not null default 0,
   total        numeric(12,2) not null default 0,
   amount_paid  numeric(12,2) not null default 0,
   balance      numeric(12,2) not null default 0,
@@ -145,6 +146,7 @@ create table if not exists invoices (
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now()
 );
+alter table invoices add column if not exists ref_commission numeric(12,2) not null default 0;
 create index if not exists invoices_parent_idx on invoices (parent_id);
 create index if not exists invoices_issue_idx  on invoices (issue_date);
 create index if not exists invoices_period_idx on invoices (period_month);
@@ -243,10 +245,11 @@ declare
   v_status text;
   v_sub numeric(12,2);
   v_disc numeric(12,2);
+  v_ref numeric(12,2);
   v_total numeric(12,2);
   v_paid numeric(12,2);
 begin
-  select status, discount into v_status, v_disc from invoices where id = p_id;
+  select status, discount, coalesce(ref_commission, 0) into v_status, v_disc, v_ref from invoices where id = p_id;
   if v_status is null or v_status = 'void' then return; end if;
 
   select coalesce(sum(amount), 0) into v_sub from invoice_items where invoice_id = p_id;
@@ -255,7 +258,7 @@ begin
     join payments p on p.id = a.payment_id
    where a.invoice_id = p_id and p.status = 'valid';
 
-  v_total := greatest(v_sub - v_disc, 0);
+  v_total := greatest(v_sub - v_disc - v_ref, 0);
 
   update invoices set
     subtotal    = v_sub,

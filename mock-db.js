@@ -153,7 +153,7 @@ function createMockDb() {
           return pay && pay.status === 'valid' ? s + Number(a.amount) : s;
         }, 0)
     );
-    const total = round2(Math.max(sub - Number(inv.discount || 0), 0));
+    const total = round2(Math.max(sub - Number(inv.discount || 0) - Number(inv.ref_commission || 0), 0));
     inv.subtotal = sub;
     inv.total = total;
     inv.amount_paid = paid;
@@ -544,9 +544,9 @@ function createMockDb() {
       return { rows };
     }
     if (low.startsWith('insert into invoices(') && low.includes("next_doc_no('invoice'")) {
-      const [parent_id, due_date, issue_date, period_month, source, discount, notes, created_by] = params;
+      const [parent_id, due_date, issue_date, period_month, source, discount, ref_commission, notes, created_by] = params;
       if (source === 'auto' && period_month && db.invoices.some((i) => i.parent_id === Number(parent_id) && i.period_month === period_month && i.source === 'auto' && i.status !== 'void')) throw duplicateError('Monthly invoice already exists');
-      const inv = { id: ++seq.invoices, number: nextDocNo('invoice', issue_date), parent_id: Number(parent_id), issue_date, due_date, period_month, source, status: 'unpaid', subtotal: 0, discount: round2(discount), total: 0, amount_paid: 0, balance: 0, notes, created_by, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+      const inv = { id: ++seq.invoices, number: nextDocNo('invoice', issue_date), parent_id: Number(parent_id), issue_date, due_date, period_month, source, status: 'unpaid', subtotal: 0, discount: round2(discount), ref_commission: round2(ref_commission), total: 0, amount_paid: 0, balance: 0, notes, created_by, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       db.invoices.push(inv);
       return { rows: [{ id: inv.id }] };
     }
@@ -554,7 +554,7 @@ function createMockDb() {
       const [numbers, parentIds, issue_date, due_date, period_month, created_by] = params;
       const out = [];
       for (let i = 0; i < numbers.length; i++) {
-        const inv = { id: ++seq.invoices, number: numbers[i], parent_id: Number(parentIds[i]), issue_date, due_date, period_month, source: 'auto', status: 'unpaid', subtotal: 0, discount: 0, total: 0, amount_paid: 0, balance: 0, notes: '', created_by, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+        const inv = { id: ++seq.invoices, number: numbers[i], parent_id: Number(parentIds[i]), issue_date, due_date, period_month, source: 'auto', status: 'unpaid', subtotal: 0, discount: 0, ref_commission: 0, total: 0, amount_paid: 0, balance: 0, notes: '', created_by, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
         db.invoices.push(inv);
         out.push({ id: inv.id, parent_id: inv.parent_id });
       }
@@ -624,9 +624,9 @@ function createMockDb() {
       const inv = db.invoices.find((i) => i.id === Number(params[0]));
       return { rows: inv ? [{ balance: inv.balance }] : [] };
     }
-    if (low.startsWith('update invoices set issue_date=$1,due_date=$2,discount=$3,notes=$4 where id=$5')) {
-      const inv = db.invoices.find((i) => i.id === Number(params[4]));
-      if (inv) Object.assign(inv, { issue_date: params[0], due_date: params[1], discount: round2(params[2]), notes: params[3] });
+    if (low.startsWith('update invoices set issue_date=$1,due_date=$2,discount=$3,ref_commission=$4,notes=$5 where id=$6')) {
+      const inv = db.invoices.find((i) => i.id === Number(params[5]));
+      if (inv) Object.assign(inv, { issue_date: params[0], due_date: params[1], discount: round2(params[2]), ref_commission: round2(params[3]), notes: params[4] });
       return { rows: [] };
     }
     if (low.startsWith('delete from invoice_items where invoice_id=$1')) {
