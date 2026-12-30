@@ -735,12 +735,25 @@ app.put('/api/invoices/:id', ah(async (req, res) => {
     const issue = isDate(req.body.issue_date) ? req.body.issue_date : cur.issue_date;
     const due = isDate(req.body.due_date) ? req.body.due_date : cur.due_date;
     if (due < issue) throw bad('Due date cannot be before the issue date');
+    let period = cur.period_month ? String(cur.period_month).slice(0, 10) : null;
+    if (req.body.period_month !== undefined) {
+      const curMonth = period ? period.slice(0, 7) : null;
+      const trimmed = typeof req.body.period_month === 'string' ? req.body.period_month.trim() : req.body.period_month;
+      let nextMonth;
+      if (trimmed === null || trimmed === '') nextMonth = null;
+      else if (typeof trimmed === 'string' && (isMonth(trimmed) || isDate(trimmed))) nextMonth = trimmed.slice(0, 7);
+      else throw bad('Choose a valid billing month');
+      if (nextMonth !== curMonth) {
+        if (req.user.role !== 'admin') throw new HttpError(403, 'Only admins can change the billing month');
+        period = nextMonth ? nextMonth + '-01' : null;
+      }
+    }
     const items = normItems(req.body.items);
     const discount = round2(Math.max(num(req.body.discount), 0));
     const ref_commission = round2(Math.max(num(req.body.ref_commission), 0));
     if (round2(discount + ref_commission) > round2(items.reduce((t, it) => t + it.amount, 0))) throw bad('Total discount and ref commission cannot be more than the invoice subtotal');
-    await c.query('update invoices set issue_date=$1,due_date=$2,discount=$3,ref_commission=$4,notes=$5 where id=$6',
-      [issue, due, discount, ref_commission, str(req.body.notes), id]);
+    await c.query('update invoices set issue_date=$1,due_date=$2,period_month=$3,discount=$4,ref_commission=$5,notes=$6 where id=$7',
+      [issue, due, period, discount, ref_commission, str(req.body.notes), id]);
     await c.query('delete from invoice_items where invoice_id=$1', [id]);
     await insertItems(c, id, items);
     await c.query('select recalc_invoice($1)', [id]);

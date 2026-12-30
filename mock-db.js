@@ -624,9 +624,15 @@ function createMockDb() {
       const inv = db.invoices.find((i) => i.id === Number(params[0]));
       return { rows: inv ? [{ balance: inv.balance }] : [] };
     }
-    if (low.startsWith('update invoices set issue_date=$1,due_date=$2,discount=$3,ref_commission=$4,notes=$5 where id=$6')) {
-      const inv = db.invoices.find((i) => i.id === Number(params[5]));
-      if (inv) Object.assign(inv, { issue_date: params[0], due_date: params[1], discount: round2(params[2]), ref_commission: round2(params[3]), notes: params[4] });
+    if (low.startsWith('update invoices set issue_date=$1,due_date=$2,period_month=$3,discount=$4,ref_commission=$5,notes=$6 where id=$7')) {
+      const inv = db.invoices.find((i) => i.id === Number(params[6]));
+      if (inv) {
+        const nextPeriod = params[2];
+        if (inv.source === 'auto' && inv.status !== 'void' && nextPeriod && db.invoices.some((i) => i.id !== inv.id && i.parent_id === inv.parent_id && i.period_month === nextPeriod && i.source === 'auto' && i.status !== 'void')) {
+          throw duplicateError('Monthly invoice already exists');
+        }
+        Object.assign(inv, { issue_date: params[0], due_date: params[1], period_month: nextPeriod, discount: round2(params[3]), ref_commission: round2(params[4]), notes: params[5] });
+      }
       return { rows: [] };
     }
     if (low.startsWith('delete from invoice_items where invoice_id=$1')) {

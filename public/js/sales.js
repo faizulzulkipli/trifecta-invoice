@@ -229,6 +229,7 @@ async function invoiceFormPage({ args, params }) {
   let items = inv ? inv.items.map((i) => ({ product_id: i.product_id || '', student_id: i.student_id || '', description: i.description, qty: i.qty, unit_price: i.unit_price }))
     : [{ product_id: '', student_id: '', description: '', qty: 1, unit_price: 0 }];
 
+  const isAdmin = !!(state.user && state.user.role === 'admin');
   setView(`
     <div class="page-head"><div><div class="muted"><a href="#/invoices">← Invoices</a></div><h2>${inv ? 'Edit ' + esc(inv.number) : 'New invoice'}</h2></div></div>
     <form class="card" id="invForm" novalidate>
@@ -237,7 +238,7 @@ async function invoiceFormPage({ args, params }) {
           <div class="full" style="grid-column:span 3"><label class="fld">Parent *</label>${parentPicker('parentIn', parents, parentId, !!inv)}</div>
           <div><label class="fld">Issue date</label><input class="inp" type="date" id="issue" value="${inv ? inv.issue_date : t}"></div>
           <div><label class="fld">Due date</label><input class="inp" type="date" id="due" value="${inv ? inv.due_date : dueDefault}"></div>
-          <div><label class="fld">Billing month (optional)</label><input class="inp" type="month" id="period" value="${inv && inv.period_month ? inv.period_month.slice(0, 7) : thisMonth()}" ${inv ? 'disabled' : ''}></div>
+          <div><label class="fld">Billing month (optional)</label><input class="inp" type="month" id="period" value="${inv ? (inv.period_month ? inv.period_month.slice(0, 7) : '') : thisMonth()}" ${inv && !isAdmin ? 'disabled' : ''}></div>
         </div>
         <div class="row between mt mb"><h3>Items</h3><button type="button" class="btn sm" id="fillBtn">Fill monthly fees from enrolments</button></div>
         <div class="table-wrap"><table class="items"><thead><tr><th style="width:19%">Subject / product</th><th style="width:17%">Student</th><th>Description *</th><th style="width:7%">Qty</th><th style="width:12%">Unit price</th><th class="right" style="width:11%">Amount</th><th style="width:3%"></th></tr></thead><tbody id="itemRows"></tbody></table></div>
@@ -340,7 +341,7 @@ async function invoiceFormPage({ args, params }) {
       if (!parentId) throw new Error('Please choose a parent from the list');
       const payload = {
         parent_id: parentId, issue_date: $('#issue').value, due_date: $('#due').value,
-        period_month: inv ? undefined : ($('#period').value || null), discount: num($('#disc').value), ref_commission: num($('#refComm').value), notes: $('#notes').value,
+        period_month: (!inv || isAdmin) ? ($('#period').value || null) : undefined, discount: num($('#disc').value), ref_commission: num($('#refComm').value), notes: $('#notes').value,
         items: items.filter((it) => it.description.trim() || num(it.unit_price) !== 0).map((it) => ({
           product_id: it.product_id || null, student_id: it.student_id || null, description: it.description, qty: num(it.qty) || 1, unit_price: num(it.unit_price),
         })),
