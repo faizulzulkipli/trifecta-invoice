@@ -36,13 +36,25 @@ const icons = {
   dash: '<path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"/>',
   inv: '<path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8"/>',
   pay: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
-  bill: '<path d="M4 4h16v16H4zM4 9h16M9 9v11"/>',
+  bill: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/>',
   parent: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 5a3.5 3.5 0 010 7M22 21c0-3-2-5-4-5.5"/>',
   student: '<path d="M2 9l10-5 10 5-10 5zM6 11.5V16c0 1.5 3 3 6 3s6-1.5 6-3v-4.5"/>',
   prod: '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/>',
   rep: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   set: '<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 00-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 00-2-1.2L14 3h-4l-.6 2.6a7 7 0 00-2 1.2l-2.3-.9-2 3.4 2 1.5a7 7 0 000 2.4l-2 1.5 2 3.4 2.3-.9a7 7 0 002 1.2L10 21h4l.6-2.6a7 7 0 002-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  log: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  bell: '<path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  alert: '<path d="M12 3l10 17H2zM12 9v5M12 17h.01"/>',
+  alertCirc: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>',
+  checkCirc: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  wallet: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M16 12h.01M2 10h20"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[k]}</svg>`;
 
@@ -203,19 +215,64 @@ async function navigate() {
 }
 
 // ---------------------------------------------------------------- layout
+let shellBound = false;
+let shellAlerts = { open_count: 0, overdue_count: 0, unbilled_parents: 0, month: '' };
+
+function updateShellBadges(d) {
+  if (d) {
+    shellAlerts = {
+      open_count: Number(d.open_count || 0),
+      overdue_count: Number(d.overdue_count || 0),
+      unbilled_parents: Number(d.unbilled_parents || 0),
+      month: d.month || thisMonth(),
+    };
+  }
+  const invCount = $('#navInvCount');
+  if (invCount) {
+    invCount.textContent = shellAlerts.open_count;
+    invCount.classList.toggle('hidden', shellAlerts.open_count <= 0);
+  }
+  const billDot = $('#navBillDot');
+  if (billDot) billDot.classList.toggle('hidden', shellAlerts.unbilled_parents <= 0);
+  const bellDot = $('#bellDot');
+  if (bellDot) bellDot.classList.toggle('hidden', (shellAlerts.overdue_count + shellAlerts.unbilled_parents) <= 0);
+  const bellPop = $('#bellPopBody');
+  if (bellPop) {
+    const items = [];
+    if (shellAlerts.unbilled_parents > 0) {
+      items.push(`<a class="pop-item" href="#/billing?month=${esc(shellAlerts.month)}"><span>${shellAlerts.unbilled_parents} parent${shellAlerts.unbilled_parents === 1 ? '' : 's'} unbilled</span><span class="kpi-pill neutral">${esc(monthLabel(shellAlerts.month))}</span></a>`);
+    }
+    if (shellAlerts.overdue_count > 0) {
+      items.push(`<a class="pop-item" href="#/invoices?status=overdue"><span>${shellAlerts.overdue_count} overdue invoice${shellAlerts.overdue_count === 1 ? '' : 's'}</span><span class="kpi-pill rose">Action</span></a>`);
+    }
+    bellPop.innerHTML = items.length ? items.join('') : '<div class="pop-empty">All caught up. No billing alerts.</div>';
+  }
+}
+
+async function fetchShellMeta() {
+  try {
+    const d = await get('/reports/dashboard');
+    updateShellBadges(d);
+  } catch (e) { /* quiet background sync */ }
+}
+
 function shell() {
   const admin = state.user.role === 'admin';
-  const link = (href, ic, label) => `<a href="${href}">${icon(ic)}<span>${label}</span></a>`;
+  const roleLabel = admin ? 'Administrator' : 'Staff';
+  const link = (href, ic, label, extra = '') => `<a href="${href}">${icon(ic)}<span class="nav-label">${label}</span>${extra}</a>`;
   $('#root').innerHTML = `
   <div class="app">
     <aside class="sidebar" id="sidebar">
-      <div class="sb-brand"><img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy"><div><b>${esc((state.settings && state.settings.company_name) || 'Trifecta Academy')}</b><small>Invoice System</small></div></div>
+      <div class="sb-brand">
+        <img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy">
+        <div class="grow"><b>${esc((state.settings && state.settings.company_name) || 'Trifecta Academy')}</b><small>Invoice System</small></div>
+      </div>
       <nav class="nav">
         ${link('#/dashboard', 'dash', 'Dashboard')}
         <h4>Sales</h4>
-        ${link('#/invoices', 'inv', 'Invoices')}
+        ${link('#/invoices', 'inv', 'Invoices', '<span class="nav-count hidden" id="navInvCount"></span>')}
         ${link('#/payments', 'pay', 'Payments &amp; Receipts')}
-        ${link('#/billing', 'bill', 'Monthly Billing')}
+        ${link('#/billing', 'bill', 'Monthly Billing', '<span class="nav-dot hidden" id="navBillDot" title="Unbilled parents"></span>')}
         <h4>Contacts</h4>
         ${link('#/parents', 'parent', 'Parents')}
         ${link('#/students', 'student', 'Students')}
@@ -223,17 +280,44 @@ function shell() {
         ${link('#/products', 'prod', 'Subjects &amp; Fees')}
         <h4>Insights</h4>
         ${link('#/reports/status', 'rep', 'Reports')}
-        ${admin ? `<h4>Admin</h4>${link('#/settings', 'set', 'Company Settings')}${link('#/users', 'user', 'Users')}${link('#/activity', 'rep', 'Activity Log')}` : ''}
+        ${admin ? `<h4>Admin</h4>${link('#/settings', 'set', 'Company Settings')}${link('#/users', 'user', 'Users')}${link('#/activity', 'log', 'Activity Log')}` : ''}
       </nav>
       <div class="sb-foot">Malaysia time · ${esc(cur())}</div>
     </aside>
     <div class="main">
       <header class="topbar">
-        <button class="btn sm menu-btn" id="menuBtn" aria-label="Menu">&#9776;</button>
-        <div class="muted" id="today"></div>
-        <div class="user-box">
-          <span class="nm">${esc(state.user.name)}</span><span class="avatar">${esc(state.user.name.slice(0, 1).toUpperCase())}</span>
-          <button class="btn sm" id="pwBtn">Password</button><button class="btn sm" id="logoutBtn">Sign out</button>
+        <div class="topbar-left">
+          <button class="btn sm menu-btn" id="menuBtn" aria-label="Menu">${icon('menu')}</button>
+          <div class="global-search">
+            <span class="gs-ic">${icon('search')}</span>
+            <input id="globalSearch" type="search" autocomplete="off" placeholder="Search invoices, parents, students…" aria-label="Search invoices, parents, students">
+            <span class="gs-kbd">⌘K</span>
+            <div class="gs-menu hidden" id="gsMenu"></div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="date-pill">${icon('cal')}<span id="today"></span></div>
+          <div class="pop-wrap">
+            <button type="button" class="icon-btn" id="bellBtn" aria-label="Billing alerts" aria-expanded="false">
+              ${icon('bell')}<span class="bell-dot hidden" id="bellDot"></span>
+            </button>
+            <div class="popover hidden" id="bellPop">
+              <div class="pop-head">Billing alerts</div>
+              <div id="bellPopBody"><div class="pop-empty">Checking…</div></div>
+            </div>
+          </div>
+          <div class="pop-wrap">
+            <button type="button" class="user-trigger" id="userBtn" aria-expanded="false">
+              <span class="avatar">${esc(state.user.name.slice(0, 1).toUpperCase())}</span>
+              <span class="user-meta"><span class="nm">${esc(state.user.name)}</span><span class="rl">${esc(roleLabel)}</span></span>
+              <span class="user-chev">${icon('chev')}</span>
+            </button>
+            <div class="popover hidden" id="userPop" style="width:210px">
+              <button type="button" class="pop-item" id="pwBtn"><span>Change password</span></button>
+              <div class="pop-sep"></div>
+              <button type="button" class="pop-item danger" id="logoutBtn"><span>Sign out</span></button>
+            </div>
+          </div>
         </div>
       </header>
       <main class="view" id="view"></main>
@@ -242,13 +326,84 @@ function shell() {
   $('#today').textContent = new Date().toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kuala_Lumpur' });
   $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
   $('#logoutBtn').onclick = () => logout();
-  $('#pwBtn').onclick = changePasswordModal;
+  $('#pwBtn').onclick = () => { $('#userPop').classList.add('hidden'); changePasswordModal(); };
+
+  // Bell & user popovers
+  const closePops = () => {
+    $('#bellPop') && $('#bellPop').classList.add('hidden');
+    $('#userPop') && $('#userPop').classList.add('hidden');
+    $('#gsMenu') && $('#gsMenu').classList.add('hidden');
+    $('#bellBtn') && $('#bellBtn').setAttribute('aria-expanded', 'false');
+    $('#userBtn') && $('#userBtn').setAttribute('aria-expanded', 'false');
+  };
+  $('#bellBtn').onclick = (e) => {
+    e.stopPropagation();
+    const open = $('#bellPop').classList.contains('hidden');
+    closePops();
+    if (open) { $('#bellPop').classList.remove('hidden'); $('#bellBtn').setAttribute('aria-expanded', 'true'); }
+  };
+  $('#userBtn').onclick = (e) => {
+    e.stopPropagation();
+    const open = $('#userPop').classList.contains('hidden');
+    closePops();
+    if (open) { $('#userPop').classList.remove('hidden'); $('#userBtn').setAttribute('aria-expanded', 'true'); }
+  };
+  $('#bellPop').addEventListener('click', (e) => { if (e.target.closest('a')) closePops(); });
+
+  // Global quick search
+  const gs = $('#globalSearch');
+  const gsMenu = $('#gsMenu');
+  const renderGs = () => {
+    const q = gs.value.trim();
+    if (!q) { gsMenu.classList.add('hidden'); return; }
+    const enc = encodeURIComponent(q);
+    gsMenu.innerHTML = `
+      <a class="gs-item" href="#/invoices?q=${enc}"><span>Search invoices for <b>${esc(q)}</b></span><small>Invoices</small></a>
+      <a class="gs-item" href="#/parents?q=${enc}"><span>Search parents for <b>${esc(q)}</b></span><small>Parents</small></a>
+      <a class="gs-item" href="#/students?q=${enc}"><span>Search students for <b>${esc(q)}</b></span><small>Students</small></a>`;
+    gsMenu.classList.remove('hidden');
+  };
+  gs.addEventListener('input', renderGs);
+  gs.addEventListener('focus', renderGs);
+  gs.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && gs.value.trim()) {
+      e.preventDefault();
+      const q = gs.value.trim();
+      gsMenu.classList.add('hidden');
+      gs.blur();
+      location.hash = '#/invoices?q=' + encodeURIComponent(q);
+    } else if (e.key === 'Escape') {
+      gsMenu.classList.add('hidden');
+      gs.blur();
+    }
+  });
+  gsMenu.addEventListener('click', () => { gsMenu.classList.add('hidden'); });
+
+  if (!shellBound) {
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.pop-wrap') && !e.target.closest('.global-search')) {
+        const bp = $('#bellPop'), up = $('#userPop'), gm = $('#gsMenu');
+        if (bp) bp.classList.add('hidden');
+        if (up) up.classList.add('hidden');
+        if (gm) gm.classList.add('hidden');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        const input = $('#globalSearch');
+        if (input) { e.preventDefault(); input.focus(); input.select(); }
+      }
+    });
+    shellBound = true;
+  }
+
   $('#view').addEventListener('click', (e) => {
     if (e.target.closest('a, button, input, select, label')) return;
     const tr = e.target.closest('tr[data-href]');
     if (tr) location.hash = tr.dataset.href;
   });
   $('#sidebar').addEventListener('click', (e) => { if (e.target.closest('a')) $('#sidebar').classList.remove('open'); });
+  updateShellBadges();
 }
 
 function changePasswordModal() {
@@ -301,6 +456,8 @@ async function start() {
   applyPageStyle();
   document.title = `${settings.company_name} - Invoice System`;
   shell();
+  const h = (location.hash || '#/dashboard').slice(1).split('?')[0];
+  if (h && h !== '/' && h !== '/dashboard') fetchShellMeta();
   navigate();
 }
 

@@ -7,26 +7,34 @@ const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); 
 
 // ================================================================ dashboard
 function barChart(series) {
-  const W = 720, H = 230, L = 52, B = 28, T = 10, R = 8;
-  const max = Math.max(1, ...series.map((s) => Math.max(s.billed, s.collected)));
-  const step = niceStep(max / 4);
+  const W = 720, H = 250, L = 46, B = 30, T = 14, R = 10;
+  const max = Math.max(100, ...series.map((s) => Math.max(s.billed, s.collected)));
+  const step = niceStep(max / 3.2);
   const top = Math.ceil(max / step) * step;
   const iw = W - L - R, ih = H - T - B;
-  const gw = iw / series.length;
-  const bw = Math.min(18, gw / 2.6);
+  const gw = iw / Math.max(1, series.length);
+  const bw = Math.min(series.length <= 6 ? 26 : 16, gw / 2.7);
+  const gap = series.length <= 6 ? 6 : 4;
   let g = '';
   for (let v = 0; v <= top + 0.001; v += step) {
     const y = T + ih - (v / top) * ih;
-    g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="#e2e8f0"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${v >= 1000 ? (v / 1000) + 'k' : v}</text>`;
+    const lbl = v >= 1000 ? (Number.isInteger(v / 1000) ? (v / 1000) + 'k' : (v / 1000).toFixed(1) + 'k') : v;
+    g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="#edf2f7" stroke-width="1"/>`;
+    g += `<text x="${L - 10}" y="${y + 4}" text-anchor="end" font-size="11" font-weight="500" fill="#94a3b8">${lbl}</text>`;
   }
   series.forEach((s, i) => {
     const cx = L + gw * i + gw / 2;
-    const hb = (s.billed / top) * ih, hc = (s.collected / top) * ih;
-    g += `<rect x="${cx - bw - 1}" y="${T + ih - hb}" width="${bw}" height="${hb}" rx="3" fill="#b9cdf5"><title>${monthLabel(s.month)} billed: ${money(s.billed)}</title></rect>`;
-    g += `<rect x="${cx + 1}" y="${T + ih - hc}" width="${bw}" height="${hc}" rx="3" fill="#1d5fd6"><title>${monthLabel(s.month)} collected: ${money(s.collected)}</title></rect>`;
-    g += `<text x="${cx}" y="${H - 9}" text-anchor="middle" font-size="10" fill="#64748b">${MONTHS[Number(s.month.slice(5)) - 1]}</text>`;
+    const hb = Math.max(s.billed > 0 ? 4 : 0, (s.billed / top) * ih);
+    const hc = Math.max(s.collected > 0 ? 4 : 0, (s.collected / top) * ih);
+    const yb = T + ih - hb, yc = T + ih - hc;
+    g += `<g class="bar-grp" data-i="${i}" style="cursor:pointer">`;
+    g += `<rect x="${L + gw * i}" y="${T}" width="${gw}" height="${ih}" fill="transparent"/>`;
+    if (hb > 0) g += `<rect x="${cx - bw - gap / 2}" y="${yb}" width="${bw}" height="${hb}" rx="4" fill="#7cb6f2"/>`;
+    if (hc > 0) g += `<rect x="${cx + gap / 2}" y="${yc}" width="${bw}" height="${hc}" rx="4" fill="#0b6b68"/>`;
+    g += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="11" font-weight="500" fill="#64748b">${MONTHS[Number(s.month.slice(5)) - 1]}</text>`;
+    g += `</g>`;
   });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Billed and collected per month">${g}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;overflow:visible" role="img" aria-label="Monthly billed and collected revenue">${g}</svg>`;
 }
 function niceStep(raw) {
   const p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
@@ -34,44 +42,179 @@ function niceStep(raw) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
 }
 
-route('/dashboard', async () => {
+route('/dashboard', async ({ stale }) => {
   const d = await get('/reports/dashboard');
-  const rate = d.month_billed > 0 ? Math.round((d.month_collected / d.month_billed) * 100) : 0;
+  if (stale()) return;
+  updateShellBadges(d);
+  const rate = d.month_billed > 0 ? Math.min(100, Math.round((d.month_collected / d.month_billed) * 100)) : 0;
+  const fullSeries = Array.isArray(d.series) ? d.series : [];
+  const prev = fullSeries.length >= 2 ? fullSeries[fullSeries.length - 2] : null;
+  const prevMonthShort = prev ? MONTHS[Number(prev.month.slice(5)) - 1] : '';
+  const hasDelta = prev && Number(prev.billed) > 0;
+  const deltaPct = hasDelta ? Math.round(((d.month_billed - prev.billed) / prev.billed) * 100) : 0;
+  const deltaHtml = hasDelta
+    ? `<span class="kpi-pill blue">${deltaPct >= 0 ? '+' : ''}${deltaPct}% vs ${prevMonthShort}</span>`
+    : '';
+  let chartRange = 12;
+
   setView(`
-    <div class="page-head"><div><h2>Dashboard</h2><div class="sub">${monthLabel(d.month)} overview</div></div>
-      <div class="row"><a class="btn" href="#/payments/new">+ Record payment</a><a class="btn primary" href="#/invoices/new">+ New invoice</a></div></div>
-    ${d.unbilled_parents > 0 ? `<div class="banner"><div><b>${d.unbilled_parents} parent${d.unbilled_parents > 1 ? 's' : ''}</b> with active enrolments have not been billed for ${monthLabel(d.month)} yet.</div><a class="btn primary" href="#/billing?month=${d.month}">Generate monthly invoices</a></div>` : ''}
+    <div class="page-head">
+      <div>
+        <h2>Dashboard</h2>
+        <div class="sub">${monthLabel(d.month)} overview · Billing summary</div>
+      </div>
+      <div class="row">
+        <a class="btn" href="#/payments/new">+ Record payment</a>
+        <a class="btn primary" href="#/invoices/new">+ New invoice</a>
+      </div>
+    </div>
+    ${d.unbilled_parents > 0 ? `
+    <div class="banner">
+      <div class="banner-body">
+        <div class="banner-ic">${icon('alert')}</div>
+        <div>
+          <div class="banner-title"><b>${d.unbilled_parents} parent${d.unbilled_parents === 1 ? '' : 's'}</b> with active enrolments have not been billed for ${monthLabel(d.month)} yet.</div>
+          <div class="banner-sub">Batch-generate invoices to notify parents and keep your monthly billing up to date.</div>
+        </div>
+      </div>
+      <a class="btn navy" href="#/billing?month=${d.month}">${icon('bolt')}<span>Generate monthly invoices</span></a>
+    </div>` : ''}
     <div class="kpis">
-      <div class="card kpi"><div class="l">Billed this month</div><div class="v">${rm(d.month_billed)}</div><div class="s">Invoices issued in ${monthLabel(d.month)}</div></div>
-      <div class="card kpi good"><div class="l">Collected this month</div><div class="v">${rm(d.month_collected)}</div><div class="s">${rate}% of billed amount</div></div>
-      <div class="card kpi"><div class="l">Total outstanding</div><div class="v">${rm(d.total_outstanding)}</div><div class="s">${d.open_count} open invoice${d.open_count === 1 ? '' : 's'}</div></div>
-      <div class="card kpi ${d.overdue_count ? 'warn' : ''}"><div class="l">Overdue</div><div class="v">${rm(d.overdue_amount)}</div><div class="s">${d.overdue_count} invoice${d.overdue_count === 1 ? '' : 's'} past due date</div></div>
+      <div class="card kpi">
+        <div class="kpi-top"><span class="l">Billed this month</span><span class="kpi-ic blue">${icon('inv')}</span></div>
+        <div class="v">${rm(d.month_billed)}</div>
+        <div class="s">${deltaHtml}<span>Issued in ${monthLabel(d.month)}</span></div>
+      </div>
+      <div class="card kpi good">
+        <div class="kpi-top"><span class="l">Collected this month</span><span class="kpi-ic green">${icon('checkCirc')}</span></div>
+        <div class="v">${rm(d.month_collected)}</div>
+        <div class="kpi-prog-meta"><span>${rate}% of billed amount</span><b>${rate}%</b></div>
+        <div class="kpi-prog"><i style="width:${rate}%"></i></div>
+      </div>
+      <div class="card kpi">
+        <div class="kpi-top"><span class="l">Total outstanding</span><span class="kpi-ic amber">${icon('clock')}</span></div>
+        <div class="v">${rm(d.total_outstanding)}</div>
+        <div class="s"><span class="kpi-pill neutral">${d.open_count}</span><span>open invoice${d.open_count === 1 ? '' : 's'} awaiting payment</span></div>
+      </div>
+      <div class="card kpi ${d.overdue_count ? 'warn' : ''}">
+        <div class="kpi-top"><span class="l">Overdue</span><span class="kpi-ic rose">${icon('alertCirc')}</span></div>
+        <div class="v">${rm(d.overdue_amount)}</div>
+        <div class="s">${d.overdue_count
+          ? `<span class="kpi-pill rose">Action needed</span><span>${d.overdue_count} invoice${d.overdue_count === 1 ? '' : 's'} past due date</span>`
+          : `<span class="kpi-pill green">All caught up</span><span>No overdue invoices</span>`}</div>
+      </div>
     </div>
     <div class="cols-2">
-      <div class="card"><div class="card-head"><h3>Last 12 months</h3><div class="legend"><span><i style="background:#b9cdf5"></i>Billed</span><span><i style="background:#1d5fd6"></i>Collected</span></div></div>
-        <div class="card-pad">${barChart(d.series)}</div></div>
-      <div class="card"><div class="card-head"><h3>At a glance</h3></div><div class="card-pad">
-        <div class="row between mb"><span class="muted">Active students</span><b>${d.active_students}</b></div>
-        <div class="row between mb"><span class="muted">Active parents</span><b>${d.active_parents}</b></div>
-        <div class="row between mb"><span class="muted">Advance payments not yet applied</span><b>${rm(d.unallocated_credit)}</b></div>
-        <a class="btn" href="#/reports/status">Monthly fee status →</a></div></div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3 id="chartTitle">Last 12 months</h3>
+            <div class="sub-inline">Monthly billed vs. collected revenue (${esc(cur())})</div>
+          </div>
+          <div class="chart-controls">
+            <div class="legend">
+              <span><i style="background:#7cb6f2"></i>Billed</span>
+              <span><i style="background:#0b6b68"></i>Collected</span>
+            </div>
+            <div class="seg" role="group" aria-label="Chart range">
+              <button type="button" data-range="6">6M</button>
+              <button type="button" data-range="12" class="active">12M</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <div id="chartBox"></div>
+          <div class="chart-tip" id="chartTip"></div>
+        </div>
+      </div>
+      <div class="card" style="display:flex;flex-direction:column">
+        <div class="card-head">
+          <h3>At a glance</h3>
+          <span class="period-tag">${monthLabel(d.month)}</span>
+        </div>
+        <div class="card-pad" style="display:flex;flex-direction:column;gap:14px;flex:1;justify-content:space-between">
+          <div class="glance-list">
+            <div class="glance-row">
+              <div class="glance-left">
+                <span class="glance-ic teal">${icon('student')}</span>
+                <span class="glance-label">Active students</span>
+              </div>
+              <span class="glance-val">${d.active_students}</span>
+            </div>
+            <div class="glance-row">
+              <div class="glance-left">
+                <span class="glance-ic teal">${icon('parent')}</span>
+                <span class="glance-label">Active parents</span>
+              </div>
+              <span class="glance-val">${d.active_parents}</span>
+            </div>
+            <div class="glance-row">
+              <div class="glance-left">
+                <span class="glance-ic amber">${icon('wallet')}</span>
+                <div>
+                  <div class="glance-label">Advance payments</div>
+                  <div class="glance-sub">Not yet applied</div>
+                </div>
+              </div>
+              <span class="glance-val sm">${rm(d.unallocated_credit)}</span>
+            </div>
+          </div>
+          <a class="btn" style="width:100%" href="#/reports/status">Monthly fee status →</a>
+        </div>
+      </div>
     </div>
     <div class="cols-eq mt">
-      <div class="card"><div class="card-head"><h3>Recent payments</h3><a href="#/payments">View all</a></div>
+      <div class="card">
+        <div class="card-head"><h3>Recent payments</h3><a href="#/payments" style="font-size:12.5px;font-weight:600">View all</a></div>
         ${table([
     { h: 'Receipt', f: (r) => `<a href="#/payments/${r.id}">${esc(r.receipt_no)}</a>` },
     { h: 'Parent', f: (r) => esc(r.parent_name) },
     { h: 'Date', f: (r) => fmtDate(r.payment_date) },
     { h: 'Amount', cls: 'r', f: (r) => money(r.amount) },
-  ], d.recent_payments, { empty: 'No payments recorded yet.' })}</div>
-      <div class="card"><div class="card-head"><h3>Overdue invoices</h3><a href="#/invoices?status=overdue">View all</a></div>
+  ], d.recent_payments, { empty: 'No payments recorded yet.' })}
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Overdue invoices</h3><a href="#/invoices?status=overdue" style="font-size:12.5px;font-weight:600">View all</a></div>
         ${table([
     { h: 'Invoice', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
     { h: 'Parent', f: (r) => esc(r.parent_name) },
-    { h: 'Days', cls: 'r', f: (r) => `<span style="color:var(--red)">${r.days_overdue}</span>` },
+    { h: 'Days', cls: 'r', f: (r) => `<span style="color:var(--red);font-weight:700">${r.days_overdue}</span>` },
     { h: 'Balance', cls: 'r', f: (r) => money(r.balance) },
-  ], d.overdue_invoices, { empty: 'Nothing overdue. 🎉' })}</div>
+  ], d.overdue_invoices, { empty: 'No overdue invoices right now.' })}
+      </div>
     </div>`);
+
+  const renderChart = () => {
+    const slice = chartRange === 6 ? fullSeries.slice(-6) : fullSeries;
+    $('#chartTitle').textContent = `Last ${chartRange} months`;
+    const box = $('#chartBox');
+    const tip = $('#chartTip');
+    box.innerHTML = barChart(slice);
+    $$('.bar-grp', box).forEach((el) => {
+      el.addEventListener('mouseenter', () => {
+        const s = slice[Number(el.dataset.i)];
+        if (!s) return;
+        tip.innerHTML = `<b>${monthLabel(s.month)}</b>
+          <div class="ct-row"><span><i class="ct-dot" style="background:#7cb6f2"></i>Billed</span><span>${rm(s.billed)}</span></div>
+          <div class="ct-row"><span><i class="ct-dot" style="background:#2dd4bf"></i>Collected</span><span>${rm(s.collected)}</span></div>`;
+        tip.classList.add('show');
+      });
+      el.addEventListener('mousemove', (e) => {
+        const wrap = box.parentElement.getBoundingClientRect();
+        tip.style.left = (e.clientX - wrap.left) + 'px';
+        tip.style.top = (e.clientY - wrap.top - 6) + 'px';
+      });
+      el.addEventListener('mouseleave', () => tip.classList.remove('show'));
+    });
+  };
+  $$('[data-range]').forEach((btn) => {
+    btn.onclick = () => {
+      chartRange = Number(btn.dataset.range);
+      $$('[data-range]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderChart();
+    };
+  });
+  renderChart();
 });
 
 // ================================================================ sheets (printable)
