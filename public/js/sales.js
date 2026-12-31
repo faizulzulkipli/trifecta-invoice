@@ -6,47 +6,28 @@
 const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
 // ================================================================ dashboard
-function roundedBarPath(x, y, w, h, r) {
-  if (h <= 0.5) return '';
-  const rad = Math.min(r, w / 2, h);
-  return `M${x},${y + h}V${y + rad}Q${x},${y} ${x + rad},${y}H${x + w - rad}Q${x + w},${y} ${x + w},${y + rad}V${y + h}Z`;
-}
-
 function barChart(series) {
-  const W = 740, H = 250, L = 52, B = 32, T = 16, R = 12;
-  const max = Math.max(1, ...series.map((s) => Math.max(Number(s.billed) || 0, Number(s.collected) || 0)));
+  const W = 720, H = 230, L = 52, B = 28, T = 10, R = 8;
+  const max = Math.max(1, ...series.map((s) => Math.max(s.billed, s.collected)));
   const step = niceStep(max / 4);
   const top = Math.ceil(max / step) * step;
   const iw = W - L - R, ih = H - T - B;
-  const gw = iw / Math.max(1, series.length);
-  const bw = Math.min(series.length <= 6 ? 26 : 16, gw / 2.7);
-  const gap = series.length <= 6 ? 4 : 3;
+  const gw = iw / series.length;
+  const bw = Math.min(18, gw / 2.6);
   let g = '';
   for (let v = 0; v <= top + 0.001; v += step) {
     const y = T + ih - (v / top) * ih;
-    const isBase = v === 0;
-    const lbl = v >= 1000 ? `${Number((v / 1000).toFixed(1))}k` : String(Math.round(v));
-    g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${isBase ? '#cbd5e1' : '#e2e8f0'}" ${isBase ? '' : 'stroke-dasharray="4 4"'}/>`;
-    g += `<text x="${L - 10}" y="${y + 4}" text-anchor="end" font-size="11" fill="#64748b" style="font-variant-numeric:tabular-nums">${lbl}</text>`;
+    g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="#e2e8f0"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${v >= 1000 ? (v / 1000) + 'k' : v}</text>`;
   }
   series.forEach((s, i) => {
-    const billed = Number(s.billed) || 0;
-    const collected = Number(s.collected) || 0;
     const cx = L + gw * i + gw / 2;
-    const hb = (billed / top) * ih, hc = (collected / top) * ih;
-    const bx = cx - bw - gap / 2, kx = cx + gap / 2;
-    const pad = Math.min(gw * 0.44, bw + gap + 12);
-    g += `<g class="chart-col" data-idx="${i}" tabindex="0" aria-label="${esc(monthLabel(s.month))}: billed ${rm(billed)}, collected ${rm(collected)}">
-      <rect class="col-hl" x="${cx - pad}" y="${T - 4}" width="${pad * 2}" height="${ih + 4}" rx="8" fill="#f1f5f9"/>
-      <rect x="${L + gw * i}" y="${T - 4}" width="${gw}" height="${ih + B + 4}" fill="transparent"/>
-      ${hb > 0 ? `<path class="bar-b" d="${roundedBarPath(bx, T + ih - hb, bw, hb, 5)}" fill="#93c5fd"/>` : ''}
-      ${hc > 0 ? `<path class="bar-c" d="${roundedBarPath(kx, T + ih - hc, bw, hc, 5)}" fill="#2563eb"/>` : ''}
-      <text x="${cx}" y="${H - 10}" text-anchor="middle" font-size="11" font-weight="500" fill="#64748b">${MONTHS[Number(s.month.slice(5)) - 1]}</text>
-    </g>`;
+    const hb = (s.billed / top) * ih, hc = (s.collected / top) * ih;
+    g += `<rect x="${cx - bw - 1}" y="${T + ih - hb}" width="${bw}" height="${hb}" rx="3" fill="#b9cdf5"><title>${monthLabel(s.month)} billed: ${money(s.billed)}</title></rect>`;
+    g += `<rect x="${cx + 1}" y="${T + ih - hc}" width="${bw}" height="${hc}" rx="3" fill="#1d5fd6"><title>${monthLabel(s.month)} collected: ${money(s.collected)}</title></rect>`;
+    g += `<text x="${cx}" y="${H - 9}" text-anchor="middle" font-size="10" fill="#64748b">${MONTHS[Number(s.month.slice(5)) - 1]}</text>`;
   });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;height:auto;max-height:270px" role="img" aria-label="Billed and collected per month">${g}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Billed and collected per month">${g}</svg>`;
 }
-
 function niceStep(raw) {
   const p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
   const n = raw / p;
@@ -55,267 +36,42 @@ function niceStep(raw) {
 
 route('/dashboard', async () => {
   const d = await get('/reports/dashboard');
-  const billed = Number(d.month_billed) || 0;
-  const collected = Number(d.month_collected) || 0;
-  const rate = billed > 0 ? Math.round((collected / billed) * 100) : 0;
-  const series = Array.isArray(d.series) ? d.series : [];
-  const prev = series.length >= 2 ? Number(series[series.length - 2].billed) || 0 : 0;
-  const momPct = prev > 0 && billed > 0 ? Math.round(((billed - prev) / prev) * 100) : null;
-  const hasOverdue = Number(d.overdue_count) > 0;
-
+  const rate = d.month_billed > 0 ? Math.round((d.month_collected / d.month_billed) * 100) : 0;
   setView(`
-    <div class="page-head">
-      <div>
-        <h2 class="text-2xl font-bold tracking-tight text-slate-900">Dashboard</h2>
-        <div class="sub text-sm text-slate-500 mt-0.5">${monthLabel(d.month)} overview</div>
-      </div>
-      <div class="flex items-center gap-2.5 flex-wrap">
-        <a class="btn bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl shadow-sm" href="#/payments/new">${icon('plus', 'w-4 h-4 text-slate-500')}<span>Record payment</span></a>
-        <a class="btn primary rounded-xl" href="#/invoices/new">${icon('plus', 'w-4 h-4')}<span>New invoice</span></a>
-      </div>
+    <div class="page-head"><div><h2>Dashboard</h2><div class="sub">${monthLabel(d.month)} overview</div></div>
+      <div class="row"><a class="btn" href="#/payments/new">+ Record payment</a><a class="btn primary" href="#/invoices/new">+ New invoice</a></div></div>
+    ${d.unbilled_parents > 0 ? `<div class="banner"><div><b>${d.unbilled_parents} parent${d.unbilled_parents > 1 ? 's' : ''}</b> with active enrolments have not been billed for ${monthLabel(d.month)} yet.</div><a class="btn primary" href="#/billing?month=${d.month}">Generate monthly invoices</a></div>` : ''}
+    <div class="kpis">
+      <div class="card kpi"><div class="l">Billed this month</div><div class="v">${rm(d.month_billed)}</div><div class="s">Invoices issued in ${monthLabel(d.month)}</div></div>
+      <div class="card kpi good"><div class="l">Collected this month</div><div class="v">${rm(d.month_collected)}</div><div class="s">${rate}% of billed amount</div></div>
+      <div class="card kpi"><div class="l">Total outstanding</div><div class="v">${rm(d.total_outstanding)}</div><div class="s">${d.open_count} open invoice${d.open_count === 1 ? '' : 's'}</div></div>
+      <div class="card kpi ${d.overdue_count ? 'warn' : ''}"><div class="l">Overdue</div><div class="v">${rm(d.overdue_amount)}</div><div class="s">${d.overdue_count} invoice${d.overdue_count === 1 ? '' : 's'} past due date</div></div>
     </div>
-
-    ${d.unbilled_parents > 0 ? `
-    <div class="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/70 rounded-2xl p-4 sm:p-5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-      <div class="flex items-start sm:items-center gap-3.5">
-        <div class="w-10 h-10 rounded-xl bg-white border border-blue-200/80 text-blue-600 flex items-center justify-center shrink-0 shadow-sm">
-          ${icon('bill', 'w-5 h-5')}
-        </div>
-        <div>
-          <div class="text-sm font-semibold text-slate-900">
-            <span class="text-blue-700 tabular-nums">${d.unbilled_parents} parent${d.unbilled_parents > 1 ? 's' : ''}</span> with active enrolments have not been billed for ${monthLabel(d.month)} yet.
-          </div>
-          <div class="text-[13px] text-slate-600 mt-0.5">Generate monthly invoices in a single batch based on current active enrolments.</div>
-        </div>
-      </div>
-      <a class="btn primary rounded-xl shrink-0 self-start sm:self-center" href="#/billing?month=${d.month}">
-        ${icon('zap', 'w-4 h-4')}<span>Generate monthly invoices</span>
-      </a>
-    </div>` : ''}
-
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-      <!-- Billed this month -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2">
-          <span class="text-[13px] font-medium text-slate-500">Billed this month</span>
-          <span class="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">${icon('inv', 'w-[18px] h-[18px]')}</span>
-        </div>
-        <div class="text-[26px] font-bold tracking-tight text-slate-900 mt-3 tabular-nums leading-tight">${rm(d.month_billed)}</div>
-        <div class="mt-3 flex items-center gap-2 flex-wrap text-xs">
-          ${momPct !== null ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full font-semibold tabular-nums ${momPct >= 0 ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'}">${momPct >= 0 ? '+' : ''}${momPct}% vs prev</span>` : ''}
-          <span class="text-slate-500">Invoices issued in ${monthLabel(d.month)}</span>
-        </div>
-      </div>
-
-      <!-- Collected this month -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2">
-          <span class="text-[13px] font-medium text-slate-500">Collected this month</span>
-          <span class="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">${icon('checkCircle', 'w-[18px] h-[18px]')}</span>
-        </div>
-        <div class="text-[26px] font-bold tracking-tight text-emerald-600 mt-3 tabular-nums leading-tight">${rm(d.month_collected)}</div>
-        <div class="mt-3">
-          <div class="flex items-center justify-between gap-2 text-xs mb-1.5">
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold tabular-nums">${rate}% collected</span>
-            <span class="text-slate-500">of billed</span>
-          </div>
-          <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-            <div class="h-full rounded-full bg-emerald-500" style="width:${Math.min(rate, 100)}%"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Total outstanding -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2">
-          <span class="text-[13px] font-medium text-slate-500">Total outstanding</span>
-          <span class="w-9 h-9 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shrink-0">${icon('clock', 'w-[18px] h-[18px]')}</span>
-        </div>
-        <div class="text-[26px] font-bold tracking-tight text-slate-900 mt-3 tabular-nums leading-tight">${rm(d.total_outstanding)}</div>
-        <div class="mt-3 flex items-center gap-2 text-xs">
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold tabular-nums">${d.open_count} open</span>
-          <span class="text-slate-500">invoice${d.open_count === 1 ? '' : 's'} awaiting payment</span>
-        </div>
-      </div>
-
-      <!-- Overdue -->
-      <div class="bg-white border ${hasOverdue ? 'border-rose-200/90' : 'border-slate-200/80'} rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2">
-          <span class="text-[13px] font-medium ${hasOverdue ? 'text-rose-700' : 'text-slate-500'}">Overdue</span>
-          <span class="w-9 h-9 rounded-xl ${hasOverdue ? 'bg-rose-50 border-rose-100 text-rose-600' : 'bg-slate-100 border-slate-200 text-slate-500'} border flex items-center justify-center shrink-0">${icon(hasOverdue ? 'alert' : 'checkCircle', 'w-[18px] h-[18px]')}</span>
-        </div>
-        <div class="text-[26px] font-bold tracking-tight ${hasOverdue ? 'text-rose-600' : 'text-slate-900'} mt-3 tabular-nums leading-tight">${rm(d.overdue_amount)}</div>
-        <div class="mt-3 flex items-center gap-2 flex-wrap text-xs">
-          ${hasOverdue
-            ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold tabular-nums">${d.overdue_count} invoice${d.overdue_count === 1 ? '' : 's'} past due</span>`
-            : `<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">All caught up</span>`}
-        </div>
-      </div>
+    <div class="cols-2">
+      <div class="card"><div class="card-head"><h3>Last 12 months</h3><div class="legend"><span><i style="background:#b9cdf5"></i>Billed</span><span><i style="background:#1d5fd6"></i>Collected</span></div></div>
+        <div class="card-pad">${barChart(d.series)}</div></div>
+      <div class="card"><div class="card-head"><h3>At a glance</h3></div><div class="card-pad">
+        <div class="row between mb"><span class="muted">Active students</span><b>${d.active_students}</b></div>
+        <div class="row between mb"><span class="muted">Active parents</span><b>${d.active_parents}</b></div>
+        <div class="row between mb"><span class="muted">Advance payments not yet applied</span><b>${rm(d.unallocated_credit)}</b></div>
+        <a class="btn" href="#/reports/status">Monthly fee status →</a></div></div>
     </div>
-
-    <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <!-- Last 12 months chart -->
-      <div class="xl:col-span-8 bg-white border border-slate-200/80 rounded-2xl shadow-sm hover:shadow-md transition-shadow flex flex-col">
-        <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 class="text-[15px] font-semibold text-slate-900" id="chartTitle">Last 12 months</h3>
-            <div class="text-xs text-slate-500 mt-0.5">Monthly billed vs. collected revenue (${esc(cur())})</div>
-          </div>
-          <div class="flex items-center gap-4 flex-wrap">
-            <div class="flex items-center gap-3 text-xs font-medium text-slate-600">
-              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-blue-300 inline-block"></span>Billed</span>
-              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span>Collected</span>
-            </div>
-            <div class="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 border border-slate-200/80" role="group" aria-label="Chart range">
-              <button type="button" data-range="6" class="chart-rng border-0 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition-all bg-transparent text-slate-600 hover:text-slate-900">6M</button>
-              <button type="button" data-range="12" class="chart-rng border-0 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition-all bg-white text-slate-900 shadow-sm">12M</button>
-            </div>
-          </div>
-        </div>
-        <div class="p-5 flex-1 flex flex-col justify-center">
-          <div class="chart-wrap" id="dashChartWrap">
-            <div id="dashChart">${barChart(series)}</div>
-            <div class="chart-tip" id="dashChartTip" role="status" aria-live="polite"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- At a glance -->
-      <div class="xl:col-span-4 bg-white border border-slate-200/80 rounded-2xl shadow-sm hover:shadow-md transition-shadow flex flex-col">
-        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
-          <h3 class="text-[15px] font-semibold text-slate-900">At a glance</h3>
-          <span class="text-xs font-medium text-slate-500">${monthLabel(d.month)}</span>
-        </div>
-        <div class="p-5 flex flex-col gap-3 flex-1">
-          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/70 hover:bg-slate-50 transition-colors">
-            <div class="flex items-center gap-3 min-w-0">
-              <span class="w-9 h-9 rounded-lg bg-white border border-slate-200/80 text-blue-600 flex items-center justify-center shrink-0">${icon('student', 'w-[18px] h-[18px]')}</span>
-              <span class="text-[13.5px] font-medium text-slate-700 truncate">Active students</span>
-            </div>
-            <b class="text-lg font-bold text-slate-900 tabular-nums shrink-0">${d.active_students}</b>
-          </div>
-
-          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/70 hover:bg-slate-50 transition-colors">
-            <div class="flex items-center gap-3 min-w-0">
-              <span class="w-9 h-9 rounded-lg bg-white border border-slate-200/80 text-indigo-600 flex items-center justify-center shrink-0">${icon('parent', 'w-[18px] h-[18px]')}</span>
-              <span class="text-[13.5px] font-medium text-slate-700 truncate">Active parents</span>
-            </div>
-            <b class="text-lg font-bold text-slate-900 tabular-nums shrink-0">${d.active_parents}</b>
-          </div>
-
-          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/70 hover:bg-slate-50 transition-colors">
-            <div class="flex items-center gap-3 min-w-0">
-              <span class="w-9 h-9 rounded-lg bg-white border border-slate-200/80 text-emerald-600 flex items-center justify-center shrink-0">${icon('wallet', 'w-[18px] h-[18px]')}</span>
-              <span class="text-[13px] font-medium text-slate-700 leading-snug">Advance payments not yet applied</span>
-            </div>
-            <b class="text-[15px] font-bold text-slate-900 tabular-nums whitespace-nowrap shrink-0">${rm(d.unallocated_credit)}</b>
-          </div>
-
-          <div class="mt-auto pt-2">
-            <a class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-[13.5px] font-semibold text-slate-700 hover:text-slate-900 no-underline hover:no-underline transition-colors" href="#/reports/status">
-              <span>Monthly fee status</span>
-              ${icon('arrowRight', 'w-4 h-4 text-slate-500')}
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-5">
-      <!-- Recent payments -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl shadow-sm hover:shadow-md transition-shadow overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5">
-            <span class="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">${icon('pay', 'w-4 h-4')}</span>
-            <h3 class="text-[15px] font-semibold text-slate-900">Recent payments</h3>
-          </div>
-          <a href="#/payments" class="text-[13px] font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap">View all &rarr;</a>
-        </div>
+    <div class="cols-eq mt">
+      <div class="card"><div class="card-head"><h3>Recent payments</h3><a href="#/payments">View all</a></div>
         ${table([
-    { h: 'Receipt', f: (r) => `<a class="font-semibold text-blue-600 hover:text-blue-700 tabular-nums" href="#/payments/${r.id}">${esc(r.receipt_no)}</a>` },
-    { h: 'Parent', f: (r) => `<span class="text-slate-800 font-medium">${esc(r.parent_name)}</span>` },
-    { h: 'Date', f: (r) => `<span class="text-slate-500 tabular-nums whitespace-nowrap">${fmtDate(r.payment_date)}</span>` },
-    { h: 'Status', f: () => `<span class="badge paid">Paid</span>` },
-    { h: 'Amount', cls: 'r', f: (r) => `<span class="font-semibold text-slate-900 tabular-nums">${money(r.amount)}</span>` },
-  ], d.recent_payments, { empty: 'No payments recorded yet.', href: (r) => `#/payments/${r.id}` })}
-      </div>
-
-      <!-- Overdue invoices -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl shadow-sm hover:shadow-md transition-shadow overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5">
-            <span class="w-8 h-8 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0">${icon('alert', 'w-4 h-4')}</span>
-            <h3 class="text-[15px] font-semibold text-slate-900">Overdue invoices</h3>
-          </div>
-          <a href="#/invoices?status=overdue" class="text-[13px] font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap">View all &rarr;</a>
-        </div>
+    { h: 'Receipt', f: (r) => `<a href="#/payments/${r.id}">${esc(r.receipt_no)}</a>` },
+    { h: 'Parent', f: (r) => esc(r.parent_name) },
+    { h: 'Date', f: (r) => fmtDate(r.payment_date) },
+    { h: 'Amount', cls: 'r', f: (r) => money(r.amount) },
+  ], d.recent_payments, { empty: 'No payments recorded yet.' })}</div>
+      <div class="card"><div class="card-head"><h3>Overdue invoices</h3><a href="#/invoices?status=overdue">View all</a></div>
         ${table([
-    { h: 'Invoice', f: (r) => `<a class="font-semibold text-blue-600 hover:text-blue-700 tabular-nums" href="#/invoices/${r.id}">${esc(r.number)}</a>` },
-    { h: 'Parent', f: (r) => `<span class="text-slate-800 font-medium">${esc(r.parent_name)}</span>` },
-    { h: 'Status', f: (r) => `<span class="badge overdue tabular-nums">${r.days_overdue}d overdue</span>` },
-    { h: 'Balance', cls: 'r', f: (r) => `<span class="font-semibold text-rose-600 tabular-nums">${money(r.balance)}</span>` },
-  ], d.overdue_invoices, { empty: 'Nothing overdue. All invoices are up to date.', href: (r) => `#/invoices/${r.id}` })}
-      </div>
+    { h: 'Invoice', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
+    { h: 'Parent', f: (r) => esc(r.parent_name) },
+    { h: 'Days', cls: 'r', f: (r) => `<span style="color:var(--red)">${r.days_overdue}</span>` },
+    { h: 'Balance', cls: 'r', f: (r) => money(r.balance) },
+  ], d.overdue_invoices, { empty: 'Nothing overdue. 🎉' })}</div>
     </div>`);
-
-  // Wire interactive chart tooltip & 6M / 12M toggle
-  let activeSeries = series;
-  const chartEl = $('#dashChart');
-  const wrapEl = $('#dashChartWrap');
-  const tipEl = $('#dashChartTip');
-  const titleEl = $('#chartTitle');
-
-  const showTip = (col) => {
-    const item = activeSeries[Number(col.dataset.idx)];
-    if (!item || !wrapEl || !tipEl) return;
-    const b = Number(item.billed) || 0;
-    const c = Number(item.collected) || 0;
-    const pct = b > 0 ? Math.round((c / b) * 100) : 0;
-    tipEl.innerHTML = `
-      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#fff">${esc(monthLabel(item.month))}</div>
-      <div style="display:flex;justify-content:space-between;gap:16px;margin-bottom:3px;font-variant-numeric:tabular-nums">
-        <span style="color:#93c5fd">Billed</span><b style="color:#fff">${rm(b)}</b>
-      </div>
-      <div style="display:flex;justify-content:space-between;gap:16px;margin-bottom:4px;font-variant-numeric:tabular-nums">
-        <span style="color:#60a5fa">Collected</span><b style="color:#fff">${rm(c)}</b>
-      </div>
-      <div style="border-top:1px solid rgba(148,163,184,.2);padding-top:4px;display:flex;justify-content:space-between;gap:16px;color:#cbd5e1;font-size:11px;font-variant-numeric:tabular-nums">
-        <span>Collection rate</span><span>${pct}%</span>
-      </div>`;
-    const wr = wrapEl.getBoundingClientRect();
-    const cr = col.getBoundingClientRect();
-    const rawX = cr.left - wr.left + cr.width / 2;
-    const clampedX = Math.max(92, Math.min(wr.width - 92, rawX));
-    tipEl.style.left = `${clampedX}px`;
-    tipEl.style.top = `${Math.max(8, cr.top - wr.top + 8)}px`;
-    tipEl.classList.add('show');
-  };
-  const hideTip = () => tipEl && tipEl.classList.remove('show');
-
-  const bindChart = () => {
-    $$('.chart-col', chartEl).forEach((col) => {
-      col.addEventListener('mouseenter', () => showTip(col));
-      col.addEventListener('focus', () => showTip(col));
-      col.addEventListener('mouseleave', hideTip);
-      col.addEventListener('blur', hideTip);
-    });
-  };
-  bindChart();
-
-  $$('.chart-rng').forEach((btn) => {
-    btn.onclick = () => {
-      const r = Number(btn.dataset.range);
-      activeSeries = r === 6 ? series.slice(-6) : series;
-      titleEl.textContent = r === 6 ? 'Last 6 months' : 'Last 12 months';
-      $$('.chart-rng').forEach((b) => {
-        const on = b === btn;
-        b.className = `chart-rng border-0 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition-all ${on ? 'bg-white text-slate-900 shadow-sm' : 'bg-transparent text-slate-600 hover:text-slate-900'}`;
-      });
-      hideTip();
-      chartEl.innerHTML = barChart(activeSeries);
-      bindChart();
-    };
-  });
 });
 
 // ================================================================ sheets (printable)

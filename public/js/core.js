@@ -33,34 +33,18 @@ function statusBadge(s, overdue) {
 }
 
 const icons = {
-  dash: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6.5h-5V21H4a1 1 0 01-1-1z"/>',
-  inv: '<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+  dash: '<path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"/>',
+  inv: '<path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8"/>',
   pay: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
-  bill: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h2M14 14h2M8 18h2"/>',
-  parent: '<path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>',
-  student: '<path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1.66 2.69 3 6 3s6-1.34 6-3v-5"/>',
-  prod: '<path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12"/>',
-  rep: '<path d="M18 20V10M12 20V4M6 20v-6M3 20h18"/>',
-  act: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
-  set: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>',
-  user: '<path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>',
-  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
-  checkCircle: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.3 2.3 4.7-4.8"/>',
-  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-10 6L2 7"/>',
-  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/>',
-  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
-  eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><path d="M1 1l22 22"/>',
-  arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  zap: '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>',
-  wallet: '<path d="M21 12V7H5a2 2 0 010-4h14v4"/><path d="M3 5v14a2 2 0 002 2h16v-5"/><path d="M18 12a2 2 0 000 4h4v-4z"/>',
-  menu: '<path d="M3 12h18M3 6h18M3 18h18"/>',
-  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.85 12.15L21 2M17 6l3 3M14 9l3 3"/>',
-  logOut: '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/>',
+  bill: '<path d="M4 4h16v16H4zM4 9h16M9 9v11"/>',
+  parent: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 5a3.5 3.5 0 010 7M22 21c0-3-2-5-4-5.5"/>',
+  student: '<path d="M2 9l10-5 10 5-10 5zM6 11.5V16c0 1.5 3 3 6 3s6-1.5 6-3v-4.5"/>',
+  prod: '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/>',
+  rep: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  set: '<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 00-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 00-2-1.2L14 3h-4l-.6 2.6a7 7 0 00-2 1.2l-2.3-.9-2 3.4 2 1.5a7 7 0 000 2.4l-2 1.5 2 3.4 2.3-.9a7 7 0 002 1.2L10 21h4l.6-2.6a7 7 0 002-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
 };
-const icon = (k, cls = '') => `<svg${cls ? ` class="${cls}"` : ''} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k] || ''}</svg>`;
+const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[k]}</svg>`;
 
 // ---------------------------------------------------------------- api
 async function api(method, url, body) {
@@ -206,7 +190,6 @@ async function navigate() {
     a.classList.toggle('active', path === base || (base !== '/dashboard' && path.startsWith(base + '/')) || (base === '/reports/status' && path.startsWith('/reports')));
   });
   $('#sidebar').classList.remove('open');
-  const bd = $('#sbBackdrop'); if (bd) bd.classList.remove('open');
   for (const r of routes) {
     const m = path.match(r.re);
     if (!m) continue;
@@ -222,67 +205,42 @@ async function navigate() {
 // ---------------------------------------------------------------- layout
 function shell() {
   const admin = state.user.role === 'admin';
-  const roleLabel = admin ? 'Admin' : 'Staff';
   const link = (href, ic, label) => `<a href="${href}">${icon(ic)}<span>${label}</span></a>`;
   $('#root').innerHTML = `
-  <div class="app bg-slate-50 min-h-screen">
-    <div class="sb-backdrop" id="sbBackdrop" aria-hidden="true"></div>
+  <div class="app">
     <aside class="sidebar" id="sidebar">
-      <div class="sb-brand">
-        <img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy">
-        <div class="min-w-0">
-          <b class="truncate text-white tracking-wide">${esc((state.settings && state.settings.company_name) || 'Trifecta Academy')}</b>
-          <small class="text-slate-400">Invoice System</small>
-        </div>
-      </div>
-      <nav class="nav" aria-label="Main navigation">
+      <div class="sb-brand"><img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy"><div><b>${esc((state.settings && state.settings.company_name) || 'Trifecta Academy')}</b><small>Invoice System</small></div></div>
+      <nav class="nav">
         ${link('#/dashboard', 'dash', 'Dashboard')}
-        <h4 class="text-[11px] font-semibold tracking-wider text-slate-400">Sales</h4>
+        <h4>Sales</h4>
         ${link('#/invoices', 'inv', 'Invoices')}
         ${link('#/payments', 'pay', 'Payments &amp; Receipts')}
         ${link('#/billing', 'bill', 'Monthly Billing')}
-        <h4 class="text-[11px] font-semibold tracking-wider text-slate-400">Contacts</h4>
+        <h4>Contacts</h4>
         ${link('#/parents', 'parent', 'Parents')}
         ${link('#/students', 'student', 'Students')}
-        <h4 class="text-[11px] font-semibold tracking-wider text-slate-400">Catalogue</h4>
+        <h4>Catalogue</h4>
         ${link('#/products', 'prod', 'Subjects &amp; Fees')}
-        <h4 class="text-[11px] font-semibold tracking-wider text-slate-400">Insights</h4>
+        <h4>Insights</h4>
         ${link('#/reports/status', 'rep', 'Reports')}
-        ${admin ? `<h4 class="text-[11px] font-semibold tracking-wider text-slate-400">Admin</h4>${link('#/settings', 'set', 'Company Settings')}${link('#/users', 'user', 'Users')}${link('#/activity', 'act', 'Activity Log')}` : ''}
+        ${admin ? `<h4>Admin</h4>${link('#/settings', 'set', 'Company Settings')}${link('#/users', 'user', 'Users')}${link('#/activity', 'rep', 'Activity Log')}` : ''}
       </nav>
-      <div class="sb-foot">
-        <span class="sb-dot" aria-hidden="true"></span>
-        <span>Malaysia time &middot; ${esc(cur())}</span>
-      </div>
+      <div class="sb-foot">Malaysia time · ${esc(cur())}</div>
     </aside>
-    <div class="main min-w-0">
+    <div class="main">
       <header class="topbar">
-        <div class="flex items-center gap-3 min-w-0">
-          <button class="btn sm menu-btn" id="menuBtn" aria-label="Menu">${icon('menu', 'w-4 h-4')}</button>
-          <div class="inline-flex items-center gap-2 text-[13px] font-medium text-slate-600 whitespace-nowrap truncate">
-            ${icon('calendar', 'w-4 h-4 text-slate-400 shrink-0')}
-            <span id="today"></span>
-          </div>
-        </div>
-        <div class="user-box shrink-0">
-          <div class="flex items-center gap-2.5 pl-1 pr-3 py-1 rounded-full bg-slate-100/80 border border-slate-200/80">
-            <span class="avatar">${esc(state.user.name.slice(0, 1).toUpperCase())}</span>
-            <span class="nm flex items-center gap-2 leading-none">
-              <span class="text-[13px] font-semibold text-slate-800 whitespace-nowrap">${esc(state.user.name)}</span>
-              <span class="text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${admin ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'}">${roleLabel}</span>
-            </span>
-          </div>
-          <button class="btn sm" id="pwBtn">${icon('key', 'w-3.5 h-3.5 text-slate-500')}<span>Password</span></button>
-          <button class="btn sm" id="logoutBtn">${icon('logOut', 'w-3.5 h-3.5 text-slate-500')}<span>Sign out</span></button>
+        <button class="btn sm menu-btn" id="menuBtn" aria-label="Menu">&#9776;</button>
+        <div class="muted" id="today"></div>
+        <div class="user-box">
+          <span class="nm">${esc(state.user.name)}</span><span class="avatar">${esc(state.user.name.slice(0, 1).toUpperCase())}</span>
+          <button class="btn sm" id="pwBtn">Password</button><button class="btn sm" id="logoutBtn">Sign out</button>
         </div>
       </header>
       <main class="view" id="view"></main>
     </div>
   </div>`;
   $('#today').textContent = new Date().toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kuala_Lumpur' });
-  const closeDrawer = () => { $('#sidebar').classList.remove('open'); $('#sbBackdrop').classList.remove('open'); };
-  $('#menuBtn').onclick = () => { $('#sidebar').classList.toggle('open'); $('#sbBackdrop').classList.toggle('open'); };
-  $('#sbBackdrop').onclick = closeDrawer;
+  $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
   $('#logoutBtn').onclick = () => logout();
   $('#pwBtn').onclick = changePasswordModal;
   $('#view').addEventListener('click', (e) => {
@@ -290,7 +248,7 @@ function shell() {
     const tr = e.target.closest('tr[data-href]');
     if (tr) location.hash = tr.dataset.href;
   });
-  $('#sidebar').addEventListener('click', (e) => { if (e.target.closest('a')) closeDrawer(); });
+  $('#sidebar').addEventListener('click', (e) => { if (e.target.closest('a')) $('#sidebar').classList.remove('open'); });
 }
 
 function changePasswordModal() {
@@ -308,97 +266,25 @@ function changePasswordModal() {
 
 // ---------------------------------------------------------------- auth
 function showLogin(msg) {
-  const yr = new Date().getFullYear();
   $('#root').innerHTML = `
-  <div class="min-h-screen w-full relative overflow-hidden flex flex-col items-center justify-center px-5 py-10 bg-gradient-to-br from-slate-950 via-[#0f2544] to-blue-950">
-    <div class="absolute inset-0 login-grid-pattern pointer-events-none" aria-hidden="true"></div>
-    <div class="absolute -top-32 left-1/2 -translate-x-1/2 w-[36rem] h-[22rem] rounded-full bg-blue-600/20 blur-3xl pointer-events-none" aria-hidden="true"></div>
-    <div class="absolute bottom-0 right-0 w-[26rem] h-[26rem] rounded-full bg-indigo-500/15 blur-3xl pointer-events-none" aria-hidden="true"></div>
-    <svg class="absolute -left-20 -bottom-20 w-[420px] h-[420px] text-white/[0.04] pointer-events-none" viewBox="0 0 200 200" fill="none" aria-hidden="true">
-      <polygon points="100,15 190,175 10,175" stroke="currentColor" stroke-width="1.5"/>
-      <polygon points="100,45 162,158 38,158" stroke="currentColor" stroke-width="1.5"/>
-      <polygon points="100,75 135,140 65,140" stroke="currentColor" stroke-width="1.5"/>
-    </svg>
-
-    <div class="relative z-10 w-full max-w-[420px] flex flex-col items-center">
-      <!-- Original Trifecta Academy Logo - Top Middle -->
-      <div class="flex flex-col items-center text-center mb-7">
-        <div class="w-20 h-20 rounded-2xl bg-white p-2.5 shadow-xl shadow-slate-950/40 ring-1 ring-white/20 flex items-center justify-center">
-          <img class="w-full h-full object-contain" src="/img/logo.png" alt="Trifecta Academy">
-        </div>
-        <h1 class="mt-4 text-xl font-bold tracking-wide text-white leading-tight">TRIFECTA ACADEMY</h1>
-        <p class="mt-1 text-[13px] font-medium text-blue-200/80">Invoice &amp; Billing System</p>
-      </div>
-
-      <!-- Centered Login Card -->
-      <form id="loginForm" class="w-full bg-white rounded-2xl border border-slate-200/80 shadow-2xl shadow-slate-950/40 p-7 sm:p-8">
-        <div class="mb-6 text-center">
-          <h2 class="text-xl font-bold tracking-tight text-slate-900">Sign in</h2>
-          <p class="mt-1 text-sm text-slate-500">Enter your credentials to access your account.</p>
-        </div>
-
-        <div class="alert-err ${msg ? '' : 'hidden'}" id="loginErr">${esc(msg || '')}</div>
-
-        <div class="mb-4">
-          <label for="loginEmail" class="block text-[13px] font-semibold text-slate-700 mb-1.5">Email address</label>
-          <div class="relative">
-            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none flex">${icon('mail', 'w-[17px] h-[17px]')}</span>
-            <input id="loginEmail" type="email" name="email" autocomplete="username" required autofocus placeholder="you@trifecta.my"
-              class="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600">
-          </div>
-        </div>
-
-        <div class="mb-6">
-          <label for="loginPassword" class="block text-[13px] font-semibold text-slate-700 mb-1.5">Password</label>
-          <div class="relative">
-            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none flex">${icon('lock', 'w-[17px] h-[17px]')}</span>
-            <input id="loginPassword" type="password" name="password" autocomplete="current-password" required placeholder="Enter your password"
-              class="w-full h-11 pl-10 pr-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600">
-            <button type="button" id="togglePw" aria-label="Show password" title="Show password"
-              class="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg border-0 bg-transparent text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer flex items-center justify-center transition-colors">
-              ${icon('eye', 'w-[17px] h-[17px]')}
-            </button>
-          </div>
-        </div>
-
-        <button type="submit" id="loginSubmit"
-          class="w-full h-11 rounded-xl border-0 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold shadow-sm hover:shadow-md shadow-blue-600/20 cursor-pointer inline-flex items-center justify-center gap-2 transition-all">
-          <span id="loginBtnText">Sign in</span>
-          ${icon('arrowRight', 'w-4 h-4')}
-        </button>
-      </form>
-
-      <div class="mt-6 flex items-center justify-center gap-2 text-xs text-slate-300/75">
-        <span>&copy; ${yr} Trifecta Academy</span>
-        <span aria-hidden="true">&middot;</span>
-        <span class="inline-flex items-center gap-1">${icon('clock', 'w-3.5 h-3.5')}<span>Malaysia time (GMT+8) &middot; MYR</span></span>
-      </div>
-    </div>
-  </div>`;
-
-  const pwInput = $('#loginPassword');
-  const togglePw = $('#togglePw');
-  togglePw.onclick = () => {
-    const show = pwInput.type === 'password';
-    pwInput.type = show ? 'text' : 'password';
-    togglePw.innerHTML = icon(show ? 'eyeOff' : 'eye', 'w-[17px] h-[17px]');
-    togglePw.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-    togglePw.setAttribute('title', show ? 'Hide password' : 'Show password');
-    pwInput.focus();
-  };
-
+  <div class="login-wrap"><form class="login-card" id="loginForm">
+    <img class="brand-logo" src="/img/logo.png" alt="Trifecta Academy">
+    <h1>Trifecta Academy</h1><p>Sign in to the invoice system</p>
+    <div class="alert-err ${msg ? '' : 'hidden'}" id="loginErr">${esc(msg || '')}</div>
+    <div class="mb"><label class="fld">Email</label><input class="inp" type="email" name="email" autocomplete="username" required autofocus></div>
+    <div class="mb"><label class="fld">Password</label><input class="inp" type="password" name="password" autocomplete="current-password" required></div>
+    <button class="btn primary" style="width:100%;justify-content:center" type="submit">Sign in</button>
+  </form></div>`;
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
-    const f = e.target; const btn = $('#loginSubmit'); const lbl = $('#loginBtnText');
-    btn.disabled = true; lbl.textContent = 'Signing in…';
+    const f = e.target; const btn = $('button', f); btn.disabled = true;
     try {
       const r = await post('/auth/login', { email: f.email.value, password: f.password.value });
       state.token = r.token; state.user = r.user;
       localStorage.setItem('tf_token', r.token);
       await start();
     } catch (err) {
-      const box = $('#loginErr'); box.textContent = err.message; box.classList.remove('hidden');
-      btn.disabled = false; lbl.textContent = 'Sign in';
+      const box = $('#loginErr'); box.textContent = err.message; box.classList.remove('hidden'); btn.disabled = false;
     }
   };
 }
