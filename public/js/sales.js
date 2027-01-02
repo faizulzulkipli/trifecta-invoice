@@ -329,24 +329,144 @@ route('/invoices', async ({ params }) => {
   run();
 });
 
+// ================================================================ invoices: PDF / WhatsApp share
+let html2pdfLoader = null;
+function loadHtml2Pdf() {
+  if (window.html2pdf) return Promise.resolve();
+  if (html2pdfLoader) return html2pdfLoader;
+  html2pdfLoader = new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = '/vendor/html2pdf.bundle.min.js';
+    sc.onload = () => {
+      if (window.html2pdf) resolve();
+      else {
+        sc.remove();
+        html2pdfLoader = null;
+        reject(new Error('Could not load the PDF tool. Check your connection and try again.'));
+      }
+    };
+    sc.onerror = () => {
+      sc.remove();
+      html2pdfLoader = null;
+      reject(new Error('Could not load the PDF tool. Check your connection and try again.'));
+    };
+    document.head.appendChild(sc);
+  });
+  return html2pdfLoader;
+}
+
+async function sheetPdfFile(el, fileName) {
+  await loadHtml2Pdf();
+  const format = el.classList.contains('a4') ? 'a4' : 'a5';
+  const blob = await window.html2pdf().set({
+    margin: 0,
+    filename: fileName,
+    image: { type: 'jpeg', quality: 0.95 },
+    html2canvas: {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      scrollX: 0,
+      scrollY: 0,
+      onclone: (doc) => {
+        const e = doc.getElementById('sheet');
+        if (e) {
+          e.style.boxShadow = 'none';
+          e.style.border = '0';
+          e.style.margin = '0';
+        }
+      },
+    },
+    jsPDF: { unit: 'mm', format, orientation: 'portrait' },
+    pagebreak: { mode: 'avoid-all' },
+  }).from(el).outputPdf('blob');
+  return new File([blob], fileName, { type: 'application/pdf' });
+}
+
+async function shareInvoicePdf(file, messageText, waUrl) {
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], text: messageText });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      toast('Could not open the share menu: ' + (err && err.message ? err.message : err), true);
+    }
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  window.open(waUrl, '_blank', 'noopener');
+  toast('PDF downloaded. Attach it in the WhatsApp chat that opened.');
+}
+
 // ================================================================ invoices: view
-route('/invoices/(\\d+)', async ({ args }) => {
+route('/invoices/(\\d+)', async ({ args, stale }) => {
   const inv = await get('/invoices/' + args[0]);
   const s = state.settings;
   const overdue = (inv.status === 'unpaid' || inv.status === 'partial') && inv.due_date < todayStr();
-  const wa = waLink(inv.parent_phone, invoiceMessage(inv, s));
+  const waMsg = invoiceMessage(inv, s);
+  const wa = waLink(inv.parent_phone, waMsg);
   setView(`
     <div class="page-head no-print"><div><div class="muted"><a href="#/invoices">← Invoices</a></div><h2>${esc(inv.number)} ${statusBadge(inv.status, overdue)}</h2>
       <div class="sub">${esc(inv.parent_name)} · ${rm(inv.total)}${inv.status !== 'void' ? ` · balance ${rm(inv.balance)}` : ''}</div></div>
       <div class="row">
         ${inv.status !== 'void' ? '<a class="btn" href="#/invoices/' + inv.id + '/edit">Edit</a>' : ''}
         ${inv.status === 'unpaid' || inv.status === 'partial' ? `<a class="btn primary" href="#/payments/new?parent=${inv.parent_id}&invoice=${inv.id}">Record payment</a>` : ''}
-        ${wa && inv.status !== 'void' ? `<a class="btn" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+        ${wa && inv.status !== 'void' ? `<button type="button" class="btn" id="waPdf" disabled>Send PDF…</button><a class="btn" href="${wa}" target="_blank" rel="noopener">WhatsApp (text)</a>` : ''}
         <button class="btn" id="printBtn">Print / Save PDF</button>
         ${inv.status !== 'void' ? '<button class="btn danger" id="voidBtn">Void</button>' : ''}
         ${inv.status === 'void' && state.user && state.user.role === 'admin' ? '<button class="btn danger" id="delBtn">Delete</button>' : ''}
       </div></div>
     ${invoiceSheet(inv)}`);
+  const waBtn = $('#waPdf');
+  if (waBtn) {
+    const fileName = `${inv.number}.pdf`;
+    let pdfPromise = null;
+    let pdfFailed = false;
+    const prepare = () => {
+      pdfFailed = false;
+      const sheet = $('#sheet');
+      pdfPromise = sheetPdfFile(sheet, fileName).then(
+        (file) => {
+          if (!stale() && document.body.contains(waBtn)) {
+            waBtn.disabled = false;
+            waBtn.textContent = 'Send PDF';
+          }
+          return file;
+        },
+        (err) => {
+          pdfFailed = true;
+          if (!stale() && document.body.contains(waBtn)) {
+            waBtn.disabled = false;
+            waBtn.textContent = 'Send PDF';
+            toast((err && err.message) || 'Could not create the PDF.', true);
+          }
+          return null;
+        }
+      );
+    };
+    setTimeout(() => {
+      if (stale() || !document.body.contains(waBtn)) return;
+      prepare();
+    }, 400);
+    waBtn.onclick = async () => {
+      if (!pdfPromise) return;
+      const file = await pdfPromise;
+      if (pdfFailed || !file) {
+        waBtn.disabled = true;
+        waBtn.textContent = 'Send PDF…';
+        prepare();
+        return;
+      }
+      await shareInvoicePdf(file, waMsg, wa);
+    };
+  }
   const dl = $('#delBtn');
   if (dl) dl.onclick = async () => {
     if (!(await confirmBox(`Permanently delete void invoice ${inv.number}? It will be removed from the system and cannot be recovered.`, { okText: 'Delete invoice', danger: true }))) return;
