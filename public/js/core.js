@@ -180,6 +180,35 @@ function waLink(phone, text) {
   return `https://wa.me/${d}?text=${encodeURIComponent(text)}`;
 }
 
+function daysBetween(from, to) {
+  if (!from || !to) return 0;
+  const [y1, m1, d1] = String(from).slice(0, 10).split('-').map(Number);
+  const [y2, m2, d2] = String(to).slice(0, 10).split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
+function invoiceMessage(inv, settings) {
+  const s = settings || state.settings || {};
+  const currency = s.currency || 'RM';
+  const amt = (n) => `${currency} ${money(n)}`;
+  const days = (inv.status === 'unpaid' || inv.status === 'partial') ? daysBetween(inv.due_date, todayStr()) : 0;
+  const month = inv.period_month ? ` (${monthLabel(inv.period_month)} tuition)` : '';
+  const bank = s.bank_account_no ? `${s.bank_name} ${s.bank_account_no} (${s.bank_account_name})` : '';
+  const due = fmtDate(inv.due_date);
+  const dayText = `${days} ${days === 1 ? 'day' : 'days'}`;
+
+  if (days <= 0) {
+    return `Hi ${inv.parent_name}, this is ${s.company_name}. Invoice ${inv.number}${month}: total ${amt(inv.total)}, balance ${amt(inv.balance)}, due ${due}.${bank ? ` Payment to ${bank}.` : ''} Thank you.`;
+  }
+  if (days <= 7) {
+    return `Hi ${inv.parent_name}, this is ${s.company_name}. This is a friendly reminder that invoice ${inv.number}${month} of ${amt(inv.balance)} was due on ${due} and is now ${dayText} overdue. Kindly make payment${bank ? ` to: ${bank}` : ''} at your earliest convenience. If you have already paid, please send us the proof of payment. Thank you.`;
+  }
+  if (days <= 21) {
+    return `Dear ${inv.parent_name}, our records show invoice ${inv.number}${month} for ${amt(inv.balance)} is now ${days} days overdue (due ${due}). Please settle the payment within 3 days${bank ? ` to: ${bank}` : ''}. Please contact us if there is a problem with payment. - ${s.company_name}`;
+  }
+  return `FINAL NOTICE - Dear ${inv.parent_name}, invoice ${inv.number}${month} for ${amt(inv.balance)} has been overdue for ${days} days (due ${due}). Payment must be received within 3 days${bank ? ` to: ${bank}` : ''}. Please contact us immediately if you need to discuss this. - ${s.company_name}`;
+}
+
 function applyPageStyle() {
   const size = (state.settings && state.settings.print_size) || 'A5';
   $('#pagestyle').textContent = `@page { size: ${size}; margin: 8mm; }`;

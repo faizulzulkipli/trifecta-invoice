@@ -591,7 +591,10 @@ function createMockDb() {
       const todayParam = params[params.length - 1];
       const wherePart = (sql.split(/from invoices i join parents p on p\.id=i\.parent_id/i)[1] || '').split(/order by/i)[0];
       const whereLow = wherePart.toLowerCase();
-      let rows = db.invoices.map((i) => ({ ...clone(i), parent_name: (db.parents.find((x) => x.id === i.parent_id) || {}).name || '' }));
+      let rows = db.invoices.map((i) => {
+        const p = db.parents.find((x) => x.id === i.parent_id) || {};
+        return { ...clone(i), parent_name: p.name || '', parent_phone: p.phone || '' };
+      });
       const qVal = getParamAfter(wherePart, /i\.number ilike \$(\d+)/i, params);
       if (qVal !== undefined) rows = rows.filter((i) => likeMatch(i.number, qVal) || likeMatch(i.parent_name, qVal));
       const pVal = getParamAfter(wherePart, /i\.parent_id = \$(\d+)/i, params);
@@ -612,7 +615,8 @@ function createMockDb() {
         rows: rows.slice(0, 1000).map((i) => ({
           id: i.id, number: i.number, parent_id: i.parent_id, issue_date: i.issue_date, due_date: i.due_date,
           period_month: i.period_month, status: i.status, source: i.source, total: i.total, amount_paid: i.amount_paid,
-          balance: i.balance, parent_name: i.parent_name, overdue: (i.status === 'unpaid' || i.status === 'partial') && i.due_date < todayParam,
+          balance: i.balance, parent_name: i.parent_name, parent_phone: i.parent_phone,
+          overdue: (i.status === 'unpaid' || i.status === 'partial') && i.due_date < todayParam,
         })),
       };
     }

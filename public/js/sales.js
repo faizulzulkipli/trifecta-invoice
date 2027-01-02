@@ -311,9 +311,16 @@ route('/invoices', async ({ params }) => {
       { h: 'Paid', cls: 'r', f: (r) => money(r.amount_paid) },
       { h: 'Balance', cls: 'r', f: (r) => (r.status === 'void' ? '-' : money(r.balance)) },
       { h: 'Status', f: (r) => statusBadge(r.status, r.overdue) },
+      { h: '', cls: 'r nowrap', f: (r) => {
+        if ((r.status !== 'unpaid' && r.status !== 'partial') || !r.parent_phone) return '';
+        const wa = waLink(r.parent_phone, invoiceMessage(r, state.settings));
+        if (!wa) return '';
+        const isOverdue = String(r.due_date || '').slice(0, 10) < todayStr();
+        return `<a class="btn sm" href="${esc(wa)}" target="_blank" rel="noopener">${isOverdue ? 'Remind' : 'WhatsApp'}</a>`;
+      } },
     ], rows, {
       empty: 'No invoices match these filters.', href: (r) => `/invoices/${r.id}`,
-      foot: `<tr><td colspan="5">${live.length} invoice${live.length === 1 ? '' : 's'} (excluding void)</td><td class="r">${money(live.reduce((s, r) => s + r.total, 0))}</td><td class="r">${money(live.reduce((s, r) => s + r.amount_paid, 0))}</td><td class="r">${money(live.reduce((s, r) => s + r.balance, 0))}</td><td></td></tr>`,
+      foot: `<tr><td colspan="5">${live.length} invoice${live.length === 1 ? '' : 's'} (excluding void)</td><td class="r">${money(live.reduce((s, r) => s + r.total, 0))}</td><td class="r">${money(live.reduce((s, r) => s + r.amount_paid, 0))}</td><td class="r">${money(live.reduce((s, r) => s + r.balance, 0))}</td><td></td><td></td></tr>`,
     });
   };
   const run = () => load().catch((e) => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
@@ -327,9 +334,7 @@ route('/invoices/(\\d+)', async ({ args }) => {
   const inv = await get('/invoices/' + args[0]);
   const s = state.settings;
   const overdue = (inv.status === 'unpaid' || inv.status === 'partial') && inv.due_date < todayStr();
-  const msg = `Hi ${inv.parent_name}, this is ${s.company_name}. Invoice ${inv.number}${inv.period_month ? ' (' + monthLabel(inv.period_month) + ' tuition)' : ''}: total ${s.currency} ${money(inv.total)}, balance ${s.currency} ${money(inv.balance)}, due ${fmtDate(inv.due_date)}.` +
-    (s.bank_account_no ? ` Payment to ${s.bank_name} ${s.bank_account_no} (${s.bank_account_name}).` : '') + ' Thank you.';
-  const wa = waLink(inv.parent_phone, msg);
+  const wa = waLink(inv.parent_phone, invoiceMessage(inv, s));
   setView(`
     <div class="page-head no-print"><div><div class="muted"><a href="#/invoices">← Invoices</a></div><h2>${esc(inv.number)} ${statusBadge(inv.status, overdue)}</h2>
       <div class="sub">${esc(inv.parent_name)} · ${rm(inv.total)}${inv.status !== 'void' ? ` · balance ${rm(inv.balance)}` : ''}</div></div>

@@ -621,7 +621,7 @@ app.get('/api/invoices', ah(async (req, res) => {
   if (isMonth(req.query.month)) q.add('i.period_month = ?', req.query.month + '-01');
   const { rows } = await query(`
     select i.id,i.number,i.parent_id,i.issue_date,i.due_date,i.period_month,i.status,i.source,i.total,i.amount_paid,i.balance,
-      p.name as parent_name,
+      p.name as parent_name, p.phone as parent_phone,
       (i.status in ('unpaid','partial') and i.due_date < $${q.params.length + 1}::date) as overdue
     from invoices i join parents p on p.id=i.parent_id ${q.where}
     order by i.issue_date desc, i.id desc limit 1000`, [...q.params, t]);
