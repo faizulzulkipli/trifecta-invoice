@@ -34,10 +34,17 @@ function makePool(url, opts = {}) {
   return p;
 }
 
+const isProdLike = () => !!process.env.RENDER_SERVICE_ID || process.env.NODE_ENV === 'production';
+const canUseMock = () => !isProdLike() && !currentUrl();
+
 let pool = null;
 function fallbackToMock(reason) {
+  if (!canUseMock()) {
+    console.error('Refusing mock database fallback:', reason || 'DATABASE_URL unavailable');
+    return false;
+  }
   const old = pool;
-  if (old && old.isMock) return;
+  if (old && old.isMock) return true;
   console.warn('[AI Studio] Falling back to in-memory mock database (data resets on restart):', reason || 'DATABASE_URL unavailable');
   clearInterval(connect.ping);
   usingMock = true;
@@ -45,6 +52,7 @@ function fallbackToMock(reason) {
   module.exports.pool = pool;
   module.exports.usingMock = usingMock;
   if (old && !old.isMock) old.end().catch(() => {});
+  return true;
 }
 
 // Point the app at a (new) database. Called at boot and again when the setup page finishes.
@@ -62,7 +70,11 @@ function connect(url) {
     connect.ping = setInterval(() => { if (pool && !pool.isMock) pool.query('select 1').catch(() => {}); }, 4 * 60 * 1000);
     connect.ping.unref();
   } catch (err) {
-    fallbackToMock(err.message);
+    console.error('Database connection setup failed:', err.message);
+    pool = null;
+    module.exports.pool = pool;
+    module.exports.usingMock = usingMock;
+    if (canUseMock()) fallbackToMock(err.message);
   }
 }
 
@@ -87,7 +99,7 @@ async function tx(fn) {
 
 if (currentUrl()) {
   connect(currentUrl());
-} else {
+} else if (canUseMock()) {
   fallbackToMock('DATABASE_URL not set');
 }
 
@@ -123,4 +135,4 @@ function monthLabel(ym) {
 }
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
-module.exports = { pool, usingMock, fallbackToMock, connect, makePool, currentUrl, isConfigured, query, tx, today, currentMonth, monthRange, addDays, addMonths, monthLabel, round2 };
+module.exports = { pool, usingMock, canUseMock, fallbackToMock, connect, makePool, currentUrl, isConfigured, query, tx, today, currentMonth, monthRange, addDays, addMonths, monthLabel, round2 };
