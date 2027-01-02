@@ -26,10 +26,14 @@ const METHOD_LABEL = { cash: 'Cash', bank_transfer: 'Bank transfer', duitnow: 'D
 const methodLabel = (m) => METHOD_LABEL[m] || m;
 const CATEGORY_LABEL = { subject: 'Subject', registration: 'Registration', material: 'Material', exam: 'Exam', other: 'Other' };
 
+function statusText(s, overdue) {
+  if (overdue && (s === 'unpaid' || s === 'partial')) return 'Overdue';
+  return { unpaid: 'Unpaid', partial: 'Partial', paid: 'Paid', void: 'Void', valid: 'Valid', active: 'Active', inactive: 'Inactive', graduated: 'Graduated', not_billed: 'Not billed' }[s] || String(s || '');
+}
+
 function statusBadge(s, overdue) {
   if (overdue && (s === 'unpaid' || s === 'partial')) return '<span class="badge overdue">Overdue</span>';
-  const label = { unpaid: 'Unpaid', partial: 'Partial', paid: 'Paid', void: 'Void', valid: 'Valid', active: 'Active', inactive: 'Inactive', graduated: 'Graduated', not_billed: 'Not billed' }[s] || s;
-  return `<span class="badge ${esc(s)}">${esc(label)}</span>`;
+  return `<span class="badge ${esc(s)}">${esc(statusText(s, overdue))}</span>`;
 }
 
 const icons = {
@@ -133,6 +137,57 @@ function confirmBox(message, { okText = 'Confirm', danger = false, title = 'Plea
 }
 
 // ---------------------------------------------------------------- ui: tables / csv / pickers
+function sortRows(rows, sort, cols) {
+  if (!sort || !sort.key) return rows;
+  const col = cols.find((c) => c.sort === sort.key);
+  if (!col) return rows;
+  const mul = sort.dir === 'desc' ? -1 : 1;
+  const isEmpty = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (typeof v === 'number' && !Number.isFinite(v));
+  const getVal = col.sortVal ? col.sortVal : (r) => r[col.sort];
+  return rows.map((r, i) => ({ r, i, v: getVal(r) })).sort((a, b) => {
+    const ea = isEmpty(a.v), eb = isEmpty(b.v);
+    if (ea && eb) return a.i - b.i;
+    if (ea) return 1;
+    if (eb) return -1;
+    let c;
+    if (typeof a.v === 'number' && typeof b.v === 'number') c = a.v - b.v;
+    else c = String(a.v).trim().localeCompare(String(b.v).trim(), undefined, { sensitivity: 'base', numeric: true });
+    if (c !== 0) return c * mul;
+    return a.i - b.i;
+  }).map((x) => x.r);
+}
+
+function sortableTable(target, cols, rows, opts = {}) {
+  const el = typeof target === 'string' ? $(target) : target;
+  const sort = opts.state || (opts.defaultSort ? { ...opts.defaultSort } : { key: null, dir: 'asc' });
+  let current = rows;
+  const getSorted = () => sortRows(current, sort, cols);
+  const render = () => {
+    if (!el) return;
+    const sorted = getSorted();
+    if (opts.beforeRender) opts.beforeRender(sorted);
+    const foot = typeof opts.foot === 'function' ? opts.foot(sorted) : opts.foot;
+    el.innerHTML = table(cols, sorted, { ...opts, sort, foot });
+    const toggle = (key) => {
+      if (sort.key === key) sort.dir = sort.dir === 'asc' ? 'desc' : 'asc';
+      else { sort.key = key; sort.dir = 'asc'; }
+      render();
+    };
+    $$('th[data-sort]', el).forEach((th) => {
+      th.onclick = () => toggle(th.dataset.sort);
+      th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(th.dataset.sort); } };
+    });
+    if (opts.onRender) opts.onRender(sorted, el);
+  };
+  render();
+  return {
+    getSorted,
+    getSort: () => ({ ...sort }),
+    setRows: (next) => { current = next; render(); },
+    render,
+  };
+}
+
 function table(cols, rows, opts = {}) {
   if (!rows.length) return `<div class="empty">${esc(opts.empty || 'Nothing to show yet.')}</div>`;
   const sort = opts.sort || null;

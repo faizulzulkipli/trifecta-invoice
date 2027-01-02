@@ -1166,7 +1166,8 @@ table.t th.r { text-align: right; }
   .view { padding: 0; max-width: none; }
   .sheet { box-shadow: none; border: 0; margin: 0; width: auto !important; min-height: 0 !important; padding: 0; }
   .card { box-shadow: none; border: 0; }
-  table.t th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  table.t th, table.t th.sortable.sorted { background: #eee !important; color: var(--muted) !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  table.t th .sort-ind { display: none !important; }
   .sheet th, .sheet .stamp, .badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-only { display: block !important; }
 }

@@ -5,6 +5,17 @@
 
 const LEVELS = ['Pre-school', 'Standard 1', 'Standard 2', 'Standard 3', 'Standard 4', 'Standard 5', 'Standard 6', 'Form 1', 'Form 2', 'Form 3', 'Form 4', 'Form 5', 'Form 6'];
 const fld = (label, inner, cls = '') => `<div class="${cls}"><label class="fld">${label}</label>${inner}</div>`;
+const levelRank = (lv) => {
+  const s = String(lv || '').trim();
+  if (!s) return null;
+  const i = LEVELS.findIndex((x) => x.toLowerCase() === s.toLowerCase());
+  if (i >= 0) return i;
+  const m = /^standard\s*(\d+)/i.exec(s);
+  if (m) return 0.5 + Number(m[1]);
+  const f = /^form\s*(\d+)/i.exec(s);
+  if (f) return 6.5 + Number(f[1]);
+  return 1000;
+};
 
 // ================================================================ parents
 function parentModal(p, done) {
@@ -39,22 +50,25 @@ route('/parents', async () => {
       <button class="btn" id="csv">Export CSV</button></div>
       <div id="list"><div class="empty">Loading…</div></div></div>`);
   let rows = [];
+  const sort = { key: null, dir: 'asc' };
+  const cols = [
+    { h: 'Code', sort: 'code', f: (r) => esc(r.code) },
+    { h: 'Name', sort: 'name', f: (r) => `<a href="#/parents/${r.id}">${esc(r.name)}</a>` },
+    { h: 'Phone', sort: 'phone', f: (r) => esc(r.phone) },
+    { h: 'Students', cls: 'r', sort: 'students_count', sortVal: (r) => num(r.students_count), f: (r) => r.students_count },
+    { h: 'Outstanding', cls: 'r', sort: 'outstanding', sortVal: (r) => num(r.outstanding), f: (r) => (r.outstanding > 0 ? `<b style="color:var(--red)">${money(r.outstanding)}</b>` : money(0)) },
+    { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.active ? 'active' : 'inactive'), f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
+  ];
+  let tbl = null;
   const load = async () => {
     rows = await get('/parents' + qs({ q: $('#fq').value, active: $('#fa').value }));
-    $('#list').innerHTML = table([
-      { h: 'Code', f: (r) => esc(r.code) },
-      { h: 'Name', f: (r) => `<a href="#/parents/${r.id}">${esc(r.name)}</a>` },
-      { h: 'Phone', f: (r) => esc(r.phone) },
-      { h: 'Students', cls: 'r', f: (r) => r.students_count },
-      { h: 'Outstanding', cls: 'r', f: (r) => (r.outstanding > 0 ? `<b style="color:var(--red)">${money(r.outstanding)}</b>` : money(0)) },
-      { h: 'Status', f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
-    ], rows, { empty: 'No parents yet. Click “Add parent” to start.', href: (r) => `/parents/${r.id}` });
+    tbl = sortableTable('#list', cols, rows, { state: sort, empty: 'No parents yet. Click “Add parent” to start.', href: (r) => `/parents/${r.id}` });
   };
   const run = () => load().catch((e) => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   $('#fq').oninput = debounce(run); $('#fa').onchange = run;
   $('#addBtn').onclick = () => parentModal(null, (p) => { location.hash = '#/parents/' + p.id; });
   $('#csv').onclick = () => downloadCSV('parents.csv', ['Code', 'Name', 'Phone', 'Email', 'Address', 'Students', 'Outstanding', 'Status'],
-    rows.map((r) => [r.code, r.name, r.phone, r.email, r.address, r.students_count, r.outstanding, r.active ? 'Active' : 'Inactive']));
+    (tbl ? tbl.getSorted() : rows).map((r) => [r.code, r.name, r.phone, r.email, r.address, r.students_count, r.outstanding, r.active ? 'Active' : 'Inactive']));
   run();
 });
 
@@ -76,26 +90,32 @@ route('/parents/(\\d+)', async ({ args }) => {
     </div>
     ${p.address || p.notes ? `<div class="card card-pad mb" style="white-space:pre-line">${p.address ? '<b>Address</b><br>' + esc(p.address) : ''}${p.notes ? '<br><br><b>Notes</b><br>' + esc(p.notes) : ''}</div>` : ''}
     <div class="card mb"><div class="card-head"><h3>Students &amp; subjects</h3><button class="btn sm primary" id="addStudent">+ Add student</button></div>
-      ${table([
-    { h: 'Student', f: (s) => esc(s.name) },
-    { h: 'Level', f: (s) => esc(s.level) },
-    { h: 'Subjects', f: (s) => (s.enrolments.length ? s.enrolments.map((e) => `<span class="tag">${esc(e.product_name)} · ${feeText(e)}</span>`).join('') : '<span class="muted">None</span>') },
-    { h: 'Status', f: (s) => statusBadge(s.status) },
-    { h: '', cls: 'r', f: (s) => `<button class="btn sm" data-subj="${s.id}">Subjects</button> <button class="btn sm" data-edit="${s.id}">Edit</button>` },
-  ], p.students, { empty: 'No students yet.' })}</div>
+      <div id="parentStudents"></div></div>
     <div class="card"><div class="card-head"><h3>Recent invoices</h3></div>
-      ${table([
-    { h: 'Invoice', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
-    { h: 'Period', f: (r) => (r.period_month ? monthLabel(r.period_month) : '-') },
-    { h: 'Due', f: (r) => fmtDate(r.due_date) },
-    { h: 'Total', cls: 'r', f: (r) => money(r.total) },
-    { h: 'Balance', cls: 'r', f: (r) => money(r.balance) },
-    { h: 'Status', f: (r) => statusBadge(r.status, r.status !== 'paid' && r.due_date < todayStr()) },
-  ], p.invoices, { empty: 'No invoices yet.', href: (r) => `/invoices/${r.id}` })}</div>`);
+      <div id="parentInvoices"></div></div>`);
+  sortableTable('#parentStudents', [
+    { h: 'Student', sort: 'name', f: (s) => esc(s.name) },
+    { h: 'Level', sort: 'level', sortVal: (s) => levelRank(s.level), f: (s) => esc(s.level) },
+    { h: 'Subjects', sort: 'subjects', sortVal: (s) => s.enrolments.map((e) => e.product_name).join(', '), f: (s) => (s.enrolments.length ? s.enrolments.map((e) => `<span class="tag">${esc(e.product_name)} · ${feeText(e)}</span>`).join('') : '<span class="muted">None</span>') },
+    { h: 'Status', sort: 'status', sortVal: (s) => statusText(s.status), f: (s) => statusBadge(s.status) },
+    { h: '', cls: 'r', f: (s) => `<button class="btn sm" data-subj="${s.id}">Subjects</button> <button class="btn sm" data-edit="${s.id}">Edit</button>` },
+  ], p.students, {
+    empty: 'No students yet.',
+    onRender: (_rows, el) => {
+      $$('[data-edit]', el).forEach((b) => { b.onclick = () => studentModal(p.students.find((s) => s.id === Number(b.dataset.edit)), p.id, () => navigate()); });
+      $$('[data-subj]', el).forEach((b) => { b.onclick = () => enrolmentsModal(p.students.find((s) => s.id === Number(b.dataset.subj)), () => navigate()); });
+    },
+  });
+  sortableTable('#parentInvoices', [
+    { h: 'Invoice', sort: 'number', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
+    { h: 'Period', sort: 'period_month', f: (r) => (r.period_month ? monthLabel(r.period_month) : '-') },
+    { h: 'Due', sort: 'due_date', f: (r) => fmtDate(r.due_date) },
+    { h: 'Total', cls: 'r', sort: 'total', sortVal: (r) => num(r.total), f: (r) => money(r.total) },
+    { h: 'Balance', cls: 'r', sort: 'balance', sortVal: (r) => (r.status === 'void' ? null : num(r.balance)), f: (r) => money(r.balance) },
+    { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.status, r.status !== 'paid' && r.due_date < todayStr()), f: (r) => statusBadge(r.status, r.status !== 'paid' && r.due_date < todayStr()) },
+  ], p.invoices, { empty: 'No invoices yet.', href: (r) => `/invoices/${r.id}` });
   $('#editBtn').onclick = () => parentModal(p, () => navigate());
   $('#addStudent').onclick = () => studentModal(null, p.id, () => navigate());
-  $$('[data-edit]').forEach((b) => { b.onclick = () => studentModal(p.students.find((s) => s.id === Number(b.dataset.edit)), p.id, () => navigate()); });
-  $$('[data-subj]').forEach((b) => { b.onclick = () => enrolmentsModal(p.students.find((s) => s.id === Number(b.dataset.subj)), () => navigate()); });
 });
 
 // ================================================================ students
@@ -129,26 +149,32 @@ async function enrolmentsModal(student, done) {
   const products = (await get('/products?active=true')).filter((p) => p.recurring);
   const m = openModal({ title: `Subjects - ${student.name}`, size: 'wide', hideFooter: true, body: '<div id="enBody"><div class="empty">Loading…</div></div>' });
   const root = $('#enBody', m.el);
+  const sort = { key: null, dir: 'asc' };
   const render = async () => {
     const rows = await get('/enrolments?student_id=' + student.id);
-    root.innerHTML = `<div class="row between mb"><span class="muted">Monthly fees (and hourly rates x hours) are billed from active subjects.</span><button type="button" class="btn sm primary" id="enAdd">+ Add subject</button></div>` +
-      table([
-        { h: 'Subject', f: (r) => esc(r.product_name) },
-        { h: 'Fee', cls: 'r', f: (r) => (r.billing_type === 'hourly' ? `${money(r.monthly_fee)} / hr${r.hours_per_month ? `<div class="muted" style="font-size:12.5px">usually ${Number(r.hours_per_month)} hrs/month</div>` : ''}` : money(r.monthly_fee)) },
-        { h: 'Class time', f: (r) => esc(r.class_day) },
-        { h: 'Start', f: (r) => fmtDate(r.start_date) },
-        { h: 'End', f: (r) => fmtDate(r.end_date) },
-        { h: 'Status', f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
-        { h: '', cls: 'r nowrap', f: (r) => `<button type="button" class="btn sm" data-e="${r.id}">Edit</button> <button type="button" class="btn sm danger" data-d="${r.id}">Remove</button>` },
-      ], rows, { empty: 'No subjects yet. Add the subjects this student attends.' });
-    $('#enAdd', root).onclick = () => enrolForm(null);
-    $$('[data-e]', root).forEach((b) => { b.onclick = () => enrolForm(rows.find((r) => r.id === Number(b.dataset.e))); });
-    $$('[data-d]', root).forEach((b) => {
-      b.onclick = async () => {
-        if (!(await confirmBox('Remove this subject from the student? Past invoices are not affected.', { okText: 'Remove', danger: true }))) return;
-        try { await del('/enrolments/' + b.dataset.d); toast('Removed'); render(); } catch (e) { toast(e.message, true); }
-      };
+    root.innerHTML = `<div class="row between mb"><span class="muted">Monthly fees (and hourly rates x hours) are billed from active subjects.</span><button type="button" class="btn sm primary" id="enAdd">+ Add subject</button></div><div id="enTbl"></div>`;
+    sortableTable($('#enTbl', root), [
+      { h: 'Subject', sort: 'product_name', f: (r) => esc(r.product_name) },
+      { h: 'Fee', cls: 'r', sort: 'monthly_fee', sortVal: (r) => num(r.monthly_fee), f: (r) => (r.billing_type === 'hourly' ? `${money(r.monthly_fee)} / hr${r.hours_per_month ? `<div class="muted" style="font-size:12.5px">usually ${Number(r.hours_per_month)} hrs/month</div>` : ''}` : money(r.monthly_fee)) },
+      { h: 'Class time', sort: 'class_day', f: (r) => esc(r.class_day) },
+      { h: 'Start', sort: 'start_date', f: (r) => fmtDate(r.start_date) },
+      { h: 'End', sort: 'end_date', f: (r) => fmtDate(r.end_date) },
+      { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.active ? 'active' : 'inactive'), f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
+      { h: '', cls: 'r nowrap', f: (r) => `<button type="button" class="btn sm" data-e="${r.id}">Edit</button> <button type="button" class="btn sm danger" data-d="${r.id}">Remove</button>` },
+    ], rows, {
+      state: sort,
+      empty: 'No subjects yet. Add the subjects this student attends.',
+      onRender: (_r, el) => {
+        $$('[data-e]', el).forEach((b) => { b.onclick = () => enrolForm(rows.find((r) => r.id === Number(b.dataset.e))); });
+        $$('[data-d]', el).forEach((b) => {
+          b.onclick = async () => {
+            if (!(await confirmBox('Remove this subject from the student? Past invoices are not affected.', { okText: 'Remove', danger: true }))) return;
+            try { await del('/enrolments/' + b.dataset.d); toast('Removed'); render(); } catch (e) { toast(e.message, true); }
+          };
+        });
+      },
     });
+    $('#enAdd', root).onclick = () => enrolForm(null);
   };
   function enrolForm(e) {
     const mm = openModal({
@@ -192,82 +218,33 @@ route('/students', async () => {
       <button class="btn" id="csv">Export CSV</button></div>
       <div id="list"><div class="empty">Loading…</div></div></div>`);
   let rows = [];
-  let sort = { key: 'name', dir: 'asc' };
-  const levelRank = (lv) => {
-    const s = String(lv || '').trim();
-    if (!s) return 9999;
-    const i = LEVELS.findIndex((x) => x.toLowerCase() === s.toLowerCase());
-    if (i >= 0) return i;
-    const m = /^standard\s*(\d+)/i.exec(s);
-    if (m) return 0.5 + Number(m[1]);
-    const f = /^form\s*(\d+)/i.exec(s);
-    if (f) return 6.5 + Number(f[1]);
-    return 1000;
-  };
-  const getSorted = () => {
-    const mul = sort.dir === 'desc' ? -1 : 1;
-    const cmpText = (a, b) => {
-      const sa = String(a || '').trim();
-      const sb = String(b || '').trim();
-      if (!sa && !sb) return 0;
-      if (!sa) return 1;
-      if (!sb) return -1;
-      return sa.localeCompare(sb, undefined, { sensitivity: 'base', numeric: true });
-    };
-    return [...rows].sort((a, b) => {
-      let c = 0;
-      if (sort.key === 'level') {
-        const ra = levelRank(a.level), rb = levelRank(b.level);
-        if (ra === 9999 && rb !== 9999) return 1;
-        if (rb === 9999 && ra !== 9999) return -1;
-        c = ra !== rb ? ra - rb : cmpText(a.level, b.level);
-      } else if (sort.key === 'parent_name') {
-        c = cmpText(a.parent_name, b.parent_name);
-      } else if (sort.key === 'subjects') {
-        const sa = String(a.subjects || '').trim();
-        const sb = String(b.subjects || '').trim();
-        if (!sa && sb) return 1;
-        if (sa && !sb) return -1;
-        c = cmpText(sa, sb);
-      } else {
-        c = cmpText(a.name, b.name);
-      }
-      if (c !== 0) return c * mul;
-      return cmpText(a.name, b.name);
-    });
-  };
-  const render = () => {
-    const sorted = getSorted();
-    $('#list').innerHTML = table([
-      { h: 'Student', sort: 'name', f: (r) => esc(r.name) },
-      { h: 'Parent', sort: 'parent_name', f: (r) => `<a href="#/parents/${r.parent_id}">${esc(r.parent_name)}</a>` },
-      { h: 'Level', sort: 'level', f: (r) => esc(r.level) },
-      { h: 'Subjects', sort: 'subjects', f: (r) => (r.subjects ? esc(r.subjects) : '<span class="muted">None</span>') },
-      { h: 'Monthly fee', cls: 'r', f: (r) => money(r.monthly_total) },
-      { h: 'Status', f: (r) => statusBadge(r.status) },
-      { h: '', cls: 'r nowrap', f: (r) => `<button class="btn sm" data-subj="${r.id}">Subjects</button> <button class="btn sm" data-edit="${r.id}">Edit</button>` },
-    ], sorted, { empty: 'No students found.', sort });
-    const toggleSort = (key) => {
-      if (sort.key === key) sort.dir = sort.dir === 'asc' ? 'desc' : 'asc';
-      else sort = { key, dir: 'asc' };
-      render();
-    };
-    $$('th[data-sort]', $('#list')).forEach((th) => {
-      th.onclick = () => toggleSort(th.dataset.sort);
-      th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSort(th.dataset.sort); } };
-    });
-    $$('[data-edit]', $('#list')).forEach((b) => { b.onclick = () => studentModal(rows.find((s) => s.id === Number(b.dataset.edit)), null, load); });
-    $$('[data-subj]', $('#list')).forEach((b) => { b.onclick = () => enrolmentsModal(rows.find((s) => s.id === Number(b.dataset.subj)), load); });
-  };
+  const sort = { key: 'name', dir: 'asc' };
+  const cols = [
+    { h: 'Student', sort: 'name', f: (r) => esc(r.name) },
+    { h: 'Parent', sort: 'parent_name', f: (r) => `<a href="#/parents/${r.parent_id}">${esc(r.parent_name)}</a>` },
+    { h: 'Level', sort: 'level', sortVal: (r) => levelRank(r.level), f: (r) => esc(r.level) },
+    { h: 'Subjects', sort: 'subjects', f: (r) => (r.subjects ? esc(r.subjects) : '<span class="muted">None</span>') },
+    { h: 'Monthly fee', cls: 'r', sort: 'monthly_total', sortVal: (r) => num(r.monthly_total), f: (r) => money(r.monthly_total) },
+    { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.status), f: (r) => statusBadge(r.status) },
+    { h: '', cls: 'r nowrap', f: (r) => `<button class="btn sm" data-subj="${r.id}">Subjects</button> <button class="btn sm" data-edit="${r.id}">Edit</button>` },
+  ];
+  let tbl = null;
   const load = async () => {
     rows = await get('/students' + qs({ q: $('#fq').value, status: $('#fs').value }));
-    render();
+    tbl = sortableTable('#list', cols, rows, {
+      state: sort,
+      empty: 'No students found.',
+      onRender: (_r, el) => {
+        $$('[data-edit]', el).forEach((b) => { b.onclick = () => studentModal(rows.find((s) => s.id === Number(b.dataset.edit)), null, load); });
+        $$('[data-subj]', el).forEach((b) => { b.onclick = () => enrolmentsModal(rows.find((s) => s.id === Number(b.dataset.subj)), load); });
+      },
+    });
   };
   const run = () => load().catch((e) => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   $('#fq').oninput = debounce(run); $('#fs').onchange = run;
   $('#addBtn').onclick = () => studentModal(null, null, run);
   $('#csv').onclick = () => downloadCSV('students.csv', ['Student', 'Parent', 'Parent phone', 'Level', 'School', 'Subjects', 'Monthly fee', 'Status'],
-    getSorted().map((r) => [r.name, r.parent_name, r.parent_phone, r.level, r.school, r.subjects, r.monthly_total, r.status]));
+    (tbl ? tbl.getSorted() : rows).map((r) => [r.name, r.parent_name, r.parent_phone, r.level, r.school, r.subjects, r.monthly_total, r.status]));
   run();
 });
 
@@ -307,23 +284,31 @@ route('/products', async () => {
       <div><label class="fld">Category</label><select class="inp" id="fc"><option value="">All</option>${Object.entries(CATEGORY_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div></div>
       <div id="list"><div class="empty">Loading…</div></div></div>`);
   let rows = [];
+  const sort = { key: null, dir: 'asc' };
+  const billingLabel = (r) => (!r.recurring ? 'One-time' : r.billing_type === 'hourly' ? 'By the hour' : 'Monthly');
+  const cols = [
+    { h: 'Code', sort: 'code', f: (r) => esc(r.code) },
+    { h: 'Name', sort: 'name', f: (r) => `<b>${esc(r.name)}</b>${r.description ? `<div class="muted" style="font-size:12.5px">${esc(r.description)}</div>` : ''}` },
+    { h: 'Category', sort: 'category', sortVal: (r) => CATEGORY_LABEL[r.category] || r.category, f: (r) => esc(CATEGORY_LABEL[r.category]) },
+    { h: 'Billing', sort: 'billing', sortVal: billingLabel, f: billingLabel },
+    { h: 'Price', cls: 'r', sort: 'price', sortVal: (r) => num(r.price), f: (r) => (r.billing_type === 'hourly' ? `${money(r.price)} / hr` : money(r.price)) },
+    { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.active ? 'active' : 'inactive'), f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
+    { h: '', cls: 'r nowrap', f: (r) => `<button class="btn sm" data-e="${r.id}">Edit</button> <button class="btn sm danger" data-d="${r.id}">Delete</button>` },
+  ];
   const load = async () => {
     rows = await get('/products' + qs({ q: $('#fq').value, category: $('#fc').value }));
-    $('#list').innerHTML = table([
-      { h: 'Code', f: (r) => esc(r.code) },
-      { h: 'Name', f: (r) => `<b>${esc(r.name)}</b>${r.description ? `<div class="muted" style="font-size:12.5px">${esc(r.description)}</div>` : ''}` },
-      { h: 'Category', f: (r) => esc(CATEGORY_LABEL[r.category]) },
-      { h: 'Billing', f: (r) => (!r.recurring ? 'One-time' : r.billing_type === 'hourly' ? 'By the hour' : 'Monthly') },
-      { h: 'Price', cls: 'r', f: (r) => (r.billing_type === 'hourly' ? `${money(r.price)} / hr` : money(r.price)) },
-      { h: 'Status', f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
-      { h: '', cls: 'r nowrap', f: (r) => `<button class="btn sm" data-e="${r.id}">Edit</button> <button class="btn sm danger" data-d="${r.id}">Delete</button>` },
-    ], rows, { empty: 'No products yet.' });
-    $$('[data-e]').forEach((b) => { b.onclick = () => productModal(rows.find((r) => r.id === Number(b.dataset.e)), load); });
-    $$('[data-d]').forEach((b) => {
-      b.onclick = async () => {
-        if (!(await confirmBox('Delete this item?', { okText: 'Delete', danger: true }))) return;
-        try { await del('/products/' + b.dataset.d); toast('Deleted'); load(); } catch (e) { toast(e.message, true); }
-      };
+    sortableTable('#list', cols, rows, {
+      state: sort,
+      empty: 'No products yet.',
+      onRender: (_r, el) => {
+        $$('[data-e]', el).forEach((b) => { b.onclick = () => productModal(rows.find((r) => r.id === Number(b.dataset.e)), load); });
+        $$('[data-d]', el).forEach((b) => {
+          b.onclick = async () => {
+            if (!(await confirmBox('Delete this item?', { okText: 'Delete', danger: true }))) return;
+            try { await del('/products/' + b.dataset.d); toast('Deleted'); load(); } catch (e) { toast(e.message, true); }
+          };
+        });
+      },
     });
   };
   const run = () => load().catch((e) => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
@@ -425,15 +410,21 @@ function userModal(u, done) {
 route('/users', async () => {
   setView(`<div class="page-head"><div><h2>Users</h2><div class="sub">Staff who can sign in</div></div><button class="btn primary" id="addBtn">+ Add user</button></div>
     <div class="card"><div id="list"><div class="empty">Loading…</div></div></div>`);
+  const sort = { key: null, dir: 'asc' };
   const load = async () => {
     const rows = await get('/users');
-    $('#list').innerHTML = table([
-      { h: 'Name', f: (r) => esc(r.name) }, { h: 'Email', f: (r) => esc(r.email) },
-      { h: 'Role', f: (r) => (r.role === 'admin' ? 'Admin' : 'Staff') },
-      { h: 'Status', f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
+    sortableTable('#list', [
+      { h: 'Name', sort: 'name', f: (r) => esc(r.name) },
+      { h: 'Email', sort: 'email', f: (r) => esc(r.email) },
+      { h: 'Role', sort: 'role', sortVal: (r) => (r.role === 'admin' ? 'Admin' : 'Staff'), f: (r) => (r.role === 'admin' ? 'Admin' : 'Staff') },
+      { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.active ? 'active' : 'inactive'), f: (r) => statusBadge(r.active ? 'active' : 'inactive') },
       { h: '', cls: 'r', f: (r) => `<button class="btn sm" data-e="${r.id}">Edit</button>` },
-    ], rows);
-    $$('[data-e]').forEach((b) => { b.onclick = () => userModal(rows.find((r) => r.id === Number(b.dataset.e)), load); });
+    ], rows, {
+      state: sort,
+      onRender: (_r, el) => {
+        $$('[data-e]', el).forEach((b) => { b.onclick = () => userModal(rows.find((r) => r.id === Number(b.dataset.e)), load); });
+      },
+    });
   };
   $('#addBtn').onclick = () => userModal(null, load);
   load().catch((e) => { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
@@ -445,16 +436,20 @@ route('/activity', async () => {
     <div class="card"><div id="list"><div class="empty">Loading…</div></div></div>`);
   try {
     const rows = await get('/audit?limit=300');
+    const whatText = (r) => {
+      const m = { POST: 'Created / action', PUT: 'Changed', DELETE: 'Deleted' }[r.action];
+      return (m || r.action || '') + (r.path ? ' ' + r.path.replace('/api/', '') : '');
+    };
     const what = (r) => {
       const m = { POST: 'Created / action', PUT: 'Changed', DELETE: 'Deleted' }[r.action];
       return esc(m || r.action) + (r.path ? ` <span class="muted">${esc(r.path.replace('/api/', ''))}</span>` : '');
     };
-    $('#list').innerHTML = table([
-      { h: 'When', f: (r) => esc(new Date(r.at).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' })) },
-      { h: 'User', f: (r) => esc(r.user_email) },
-      { h: 'What', f: what },
-      { h: 'Result', f: (r) => (r.status >= 400 ? `<span style="color:var(--red)">${esc(r.status)}</span>` : esc(r.status || '')) },
-      { h: 'IP', f: (r) => esc(r.ip) },
+    sortableTable('#list', [
+      { h: 'When', sort: 'at', sortVal: (r) => Date.parse(r.at) || 0, f: (r) => esc(new Date(r.at).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' })) },
+      { h: 'User', sort: 'user_email', f: (r) => esc(r.user_email) },
+      { h: 'What', sort: 'what', sortVal: whatText, f: what },
+      { h: 'Result', sort: 'status', sortVal: (r) => (r.status == null || r.status === '' ? null : num(r.status)), f: (r) => (r.status >= 400 ? `<span style="color:var(--red)">${esc(r.status)}</span>` : esc(r.status || '')) },
+      { h: 'IP', sort: 'ip', f: (r) => esc(r.ip) },
     ], rows, { empty: 'Nothing recorded yet.' });
   } catch (e) { $('#list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }, { admin: true });

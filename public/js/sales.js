@@ -166,23 +166,25 @@ route('/dashboard', async ({ stale }) => {
     <div class="cols-eq mt">
       <div class="card">
         <div class="card-head"><h3>Recent payments</h3><a href="#/payments" style="font-size:12.5px;font-weight:600">View all</a></div>
-        ${table([
-    { h: 'Receipt', f: (r) => `<a href="#/payments/${r.id}">${esc(r.receipt_no)}</a>` },
-    { h: 'Parent', f: (r) => esc(r.parent_name) },
-    { h: 'Date', f: (r) => fmtDate(r.payment_date) },
-    { h: 'Amount', cls: 'r', f: (r) => money(r.amount) },
-  ], d.recent_payments, { empty: 'No payments recorded yet.' })}
+        <div id="dashPayments"></div>
       </div>
       <div class="card">
         <div class="card-head"><h3>Overdue invoices</h3><a href="#/invoices?status=overdue" style="font-size:12.5px;font-weight:600">View all</a></div>
-        ${table([
-    { h: 'Invoice', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
-    { h: 'Parent', f: (r) => esc(r.parent_name) },
-    { h: 'Days', cls: 'r', f: (r) => `<span style="color:var(--red);font-weight:700">${r.days_overdue}</span>` },
-    { h: 'Balance', cls: 'r', f: (r) => money(r.balance) },
-  ], d.overdue_invoices, { empty: 'No overdue invoices right now.' })}
+        <div id="dashOverdue"></div>
       </div>
     </div>`);
+  sortableTable('#dashPayments', [
+    { h: 'Receipt', sort: 'receipt_no', f: (r) => `<a href="#/payments/${r.id}">${esc(r.receipt_no)}</a>` },
+    { h: 'Parent', sort: 'parent_name', f: (r) => esc(r.parent_name) },
+    { h: 'Date', sort: 'payment_date', f: (r) => fmtDate(r.payment_date) },
+    { h: 'Amount', cls: 'r', sort: 'amount', sortVal: (r) => num(r.amount), f: (r) => money(r.amount) },
+  ], d.recent_payments, { empty: 'No payments recorded yet.' });
+  sortableTable('#dashOverdue', [
+    { h: 'Invoice', sort: 'number', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
+    { h: 'Parent', sort: 'parent_name', f: (r) => esc(r.parent_name) },
+    { h: 'Days', cls: 'r', sort: 'days_overdue', sortVal: (r) => num(r.days_overdue), f: (r) => `<span style="color:var(--red);font-weight:700">${r.days_overdue}</span>` },
+    { h: 'Balance', cls: 'r', sort: 'balance', sortVal: (r) => num(r.balance), f: (r) => money(r.balance) },
+  ], d.overdue_invoices, { empty: 'No overdue invoices right now.' });
 
   const renderChart = () => {
     const slice = chartRange === 6 ? fullSeries.slice(-6) : fullSeries;
@@ -298,28 +300,32 @@ route('/invoices', async ({ params }) => {
       </div>
       <div id="list"><div class="empty">Loading…</div></div>
     </div>`);
+  const sort = { key: null, dir: 'asc' };
+  const cols = [
+    { h: 'Invoice no.', sort: 'number', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
+    { h: 'Parent', sort: 'parent_name', f: (r) => esc(r.parent_name) },
+    { h: 'Period', sort: 'period_month', f: (r) => (r.period_month ? monthLabel(r.period_month) : '<span class="muted">-</span>') },
+    { h: 'Issued', sort: 'issue_date', f: (r) => fmtDate(r.issue_date) },
+    { h: 'Due', sort: 'due_date', f: (r) => fmtDate(r.due_date) },
+    { h: 'Total', cls: 'r', sort: 'total', sortVal: (r) => num(r.total), f: (r) => money(r.total) },
+    { h: 'Paid', cls: 'r', sort: 'amount_paid', sortVal: (r) => num(r.amount_paid), f: (r) => money(r.amount_paid) },
+    { h: 'Balance', cls: 'r', sort: 'balance', sortVal: (r) => (r.status === 'void' ? null : num(r.balance)), f: (r) => (r.status === 'void' ? '-' : money(r.balance)) },
+    { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.status, r.overdue), f: (r) => statusBadge(r.status, r.overdue) },
+    { h: '', cls: 'r nowrap', f: (r) => {
+      if ((r.status !== 'unpaid' && r.status !== 'partial') || !r.parent_phone) return '';
+      const wa = waLink(r.parent_phone, invoiceMessage(r, state.settings));
+      if (!wa) return '';
+      const isOverdue = String(r.due_date || '').slice(0, 10) < todayStr();
+      return `<a class="btn sm" href="${esc(wa)}" target="_blank" rel="noopener">${isOverdue ? 'Remind' : 'WhatsApp'}</a>`;
+    } },
+  ];
   const load = async () => {
     const rows = await get('/invoices' + qs({ q: $('#fq').value, status: $('#fs').value, month: $('#fm').value, from: $('#ff').value, to: $('#ft').value }));
     const live = rows.filter((r) => r.status !== 'void');
-    $('#list').innerHTML = table([
-      { h: 'Invoice no.', f: (r) => `<a href="#/invoices/${r.id}">${esc(r.number)}</a>` },
-      { h: 'Parent', f: (r) => esc(r.parent_name) },
-      { h: 'Period', f: (r) => (r.period_month ? monthLabel(r.period_month) : '<span class="muted">-</span>') },
-      { h: 'Issued', f: (r) => fmtDate(r.issue_date) },
-      { h: 'Due', f: (r) => fmtDate(r.due_date) },
-      { h: 'Total', cls: 'r', f: (r) => money(r.total) },
-      { h: 'Paid', cls: 'r', f: (r) => money(r.amount_paid) },
-      { h: 'Balance', cls: 'r', f: (r) => (r.status === 'void' ? '-' : money(r.balance)) },
-      { h: 'Status', f: (r) => statusBadge(r.status, r.overdue) },
-      { h: '', cls: 'r nowrap', f: (r) => {
-        if ((r.status !== 'unpaid' && r.status !== 'partial') || !r.parent_phone) return '';
-        const wa = waLink(r.parent_phone, invoiceMessage(r, state.settings));
-        if (!wa) return '';
-        const isOverdue = String(r.due_date || '').slice(0, 10) < todayStr();
-        return `<a class="btn sm" href="${esc(wa)}" target="_blank" rel="noopener">${isOverdue ? 'Remind' : 'WhatsApp'}</a>`;
-      } },
-    ], rows, {
-      empty: 'No invoices match these filters.', href: (r) => `/invoices/${r.id}`,
+    sortableTable('#list', cols, rows, {
+      state: sort,
+      empty: 'No invoices match these filters.',
+      href: (r) => `/invoices/${r.id}`,
       foot: `<tr><td colspan="5">${live.length} invoice${live.length === 1 ? '' : 's'} (excluding void)</td><td class="r">${money(live.reduce((s, r) => s + r.total, 0))}</td><td class="r">${money(live.reduce((s, r) => s + r.amount_paid, 0))}</td><td class="r">${money(live.reduce((s, r) => s + r.balance, 0))}</td><td></td><td></td></tr>`,
     });
   };
@@ -518,20 +524,24 @@ route('/payments', async ({ params }) => {
       </div>
       <div id="list"><div class="empty">Loading…</div></div>
     </div>`);
+  const sort = { key: null, dir: 'asc' };
+  const cols = [
+    { h: 'Receipt no.', sort: 'receipt_no', f: (r) => `<a href="#/payments/${r.id}">${esc(r.receipt_no)}</a>` },
+    { h: 'Date', sort: 'payment_date', f: (r) => fmtDate(r.payment_date) },
+    { h: 'Parent', sort: 'parent_name', f: (r) => esc(r.parent_name) },
+    { h: 'Method', sort: 'method', sortVal: (r) => methodLabel(r.method), f: (r) => esc(methodLabel(r.method)) },
+    { h: 'Reference', sort: 'reference', f: (r) => esc(r.reference) },
+    { h: 'Applied to', sort: 'invoices', sortVal: (r) => r.invoices || 'Advance', f: (r) => (r.invoices ? esc(r.invoices) : '<span class="muted">Advance</span>') },
+    { h: 'Amount', cls: 'r', sort: 'amount', sortVal: (r) => num(r.amount), f: (r) => money(r.amount) },
+    { h: 'Status', sort: 'status', sortVal: (r) => statusText(r.status), f: (r) => statusBadge(r.status) },
+  ];
   const load = async () => {
     const rows = await get('/payments' + qs({ q: $('#fq').value, method: $('#fmth').value, from: $('#ff').value, to: $('#ft').value, status: $('#fst').value }));
     const valid = rows.filter((r) => r.status === 'valid');
-    $('#list').innerHTML = table([
-      { h: 'Receipt no.', f: (r) => `<a href="#/payments/${r.id}">${esc(r.receipt_no)}</a>` },
-      { h: 'Date', f: (r) => fmtDate(r.payment_date) },
-      { h: 'Parent', f: (r) => esc(r.parent_name) },
-      { h: 'Method', f: (r) => esc(methodLabel(r.method)) },
-      { h: 'Reference', f: (r) => esc(r.reference) },
-      { h: 'Applied to', f: (r) => (r.invoices ? esc(r.invoices) : '<span class="muted">Advance</span>') },
-      { h: 'Amount', cls: 'r', f: (r) => money(r.amount) },
-      { h: 'Status', f: (r) => statusBadge(r.status) },
-    ], rows, {
-      empty: 'No payments found.', href: (r) => `/payments/${r.id}`,
+    sortableTable('#list', cols, rows, {
+      state: sort,
+      empty: 'No payments found.',
+      href: (r) => `/payments/${r.id}`,
       foot: `<tr><td colspan="6">${valid.length} valid payment${valid.length === 1 ? '' : 's'}</td><td class="r">${money(valid.reduce((s, r) => s + r.amount, 0))}</td><td></td></tr>`,
     });
   };
@@ -595,13 +605,19 @@ route('/payments/new', async ({ params }) => {
     if (preferInvoice) open.sort((a, b) => (b.id === preferInvoice) - (a.id === preferInvoice));
     if (!open.length) { box.innerHTML = '<div class="empty">This parent has no open invoices. The payment will be kept as an advance.</div>'; $('#autoBtn').classList.add('hidden'); summary(); return; }
     $('#autoBtn').classList.remove('hidden');
-    box.innerHTML = table([
-      { h: 'Invoice', f: (r) => `<a href="#/invoices/${r.id}" target="_blank">${esc(r.number)}</a>` },
-      { h: 'Period', f: (r) => (r.period_month ? monthLabel(r.period_month) : '-') },
-      { h: 'Due', f: (r) => fmtDate(r.due_date) + (r.due_date < todayStr() ? ' <span class="badge overdue">Overdue</span>' : '') },
-      { h: 'Balance', cls: 'r', f: (r) => money(r.balance) },
-      { h: 'Pay now', cls: 'r', f: (r) => `<input class="inp alloc" style="width:120px;text-align:right" type="number" min="0" step="0.01" max="${r.balance}" data-id="${r.id}" data-bal="${r.balance}">` },
-    ], open);
+    const savedAllocs = new Map();
+    sortableTable(box, [
+      { h: 'Invoice', sort: 'number', f: (r) => `<a href="#/invoices/${r.id}" target="_blank">${esc(r.number)}</a>` },
+      { h: 'Period', sort: 'period_month', f: (r) => (r.period_month ? monthLabel(r.period_month) : '-') },
+      { h: 'Due', sort: 'due_date', f: (r) => fmtDate(r.due_date) + (r.due_date < todayStr() ? ' <span class="badge overdue">Overdue</span>' : '') },
+      { h: 'Balance', cls: 'r', sort: 'balance', sortVal: (r) => num(r.balance), f: (r) => money(r.balance) },
+      { h: 'Pay now', cls: 'r', f: (r) => `<input class="inp alloc" style="width:120px;text-align:right" type="number" min="0" step="0.01" max="${r.balance}" data-id="${r.id}" data-bal="${r.balance}" value="${esc(savedAllocs.get(String(r.id)) ?? '')}">` },
+    ], open, {
+      beforeRender: () => {
+        inputs().forEach((i) => savedAllocs.set(i.dataset.id, i.value));
+      },
+      onRender: () => summary(),
+    });
     if (preferInvoice && !amountEl.value) { const inv = open.find((o) => o.id === preferInvoice); if (inv) amountEl.value = inv.balance.toFixed(2); }
     manual = false; distribute();
   }
@@ -675,36 +691,52 @@ route('/billing', async ({ params }) => {
     </div>
     <p class="muted mt">For subjects billed <b>by the hour</b>, type the hours attended this month next to each one (the student's usual hours are filled in if you saved them). Subjects left at 0 hours are not invoiced. Parents already billed for the month are skipped, so it is safe to run this again after adding new enrolments. Due date defaults to day ${state.settings.default_due_day} of the billing month (see Company Settings).</p>`);
   let data = null;
+  const sort = { key: null, dir: 'asc' };
   const load = async () => {
     const m = $('#bm').value;
     if (!m) return;
     data = await get('/invoices/monthly-preview?month=' + m);
     const pending = data.parents.filter((p) => !p.already_billed);
-    $('#list').innerHTML = table([
-      { h: '', f: (r) => (r.already_billed ? '' : `<input type="checkbox" class="pick" data-id="${r.parent_id}" checked>`) },
-      { h: 'Parent', f: (r) => `<a href="#/parents/${r.parent_id}">${esc(r.parent_name)}</a>` },
-      { h: 'Fees', f: (r) => r.items.map((i) => (i.billing_type === 'hourly'
-          ? `<div class="muted" style="font-size:12.5px;margin:3px 0">${esc(i.description.replace(/ - [\d.]+ hrs? @.*$/, ''))} — <input class="inp hrs" type="number" step="0.5" min="0" max="744" style="width:84px;padding:3px 6px" data-enr="${i.enrolment_id}" data-rate="${i.unit_price}" data-p="${r.parent_id}" value="${i.hours || ''}" placeholder="hours" ${r.already_billed ? 'disabled' : ''}> hrs × ${money(i.unit_price)}</div>`
-          : `<div class="muted" style="font-size:12.5px">${esc(i.description)} — ${money(i.unit_price)}</div>`)).join('') },
-      { h: 'Total', cls: 'r', f: (r) => `<b data-tot="${r.parent_id}">${money(r.total)}</b>` },
-      { h: 'Status', f: (r) => (r.already_billed ? '<span class="badge paid">Already billed</span>' : '<span class="badge unpaid">To bill</span>') },
-    ], data.parents, {
-      empty: 'No active enrolments for this month. Add subjects to students first.',
-      foot: data.parents.length ? `<tr><td></td><td colspan="2">${pending.length} to bill · ${data.parents.length - pending.length} already billed</td><td class="r" id="grandTot">${money(pending.reduce((s, r) => s + r.total, 0))}</td><td></td></tr>` : '',
-    });
+    const savedChecks = new Map(pending.map((p) => [String(p.parent_id), true]));
+    const savedHours = new Map();
+    data.parents.forEach((p) => p.items.forEach((i) => {
+      if (i.billing_type === 'hourly') savedHours.set(String(i.enrolment_id), i.hours ? String(i.hours) : '');
+    }));
+    const liveParentTotal = (p) => p.items.reduce((s, i) => s + (i.billing_type === 'hourly'
+      ? (Number(savedHours.get(String(i.enrolment_id))) || 0) * i.unit_price : i.unit_price), 0);
     // hourly subjects: typing the hours updates that parent's total and the grand total straight away
     const recalc = () => {
+      $$('.hrs').forEach((i) => savedHours.set(i.dataset.enr, i.value));
       let grand = 0;
       data.parents.forEach((p) => {
-        const t = p.items.reduce((s, i) => s + (i.billing_type === 'hourly'
-          ? (Number(($('.hrs[data-enr="' + i.enrolment_id + '"]') || {}).value) || 0) * i.unit_price : i.unit_price), 0);
+        const t = liveParentTotal(p);
         const el = $('[data-tot="' + p.parent_id + '"]'); if (el) el.textContent = money(t);
         if (!p.already_billed) grand += t;
       });
       const g = $('#grandTot'); if (g) g.textContent = money(grand);
     };
-    $$('.hrs').forEach((i) => { i.oninput = recalc; });
-    recalc();
+    sortableTable('#list', [
+      { h: '', f: (r) => (r.already_billed ? '' : `<input type="checkbox" class="pick" data-id="${r.parent_id}" ${savedChecks.get(String(r.parent_id)) !== false ? 'checked' : ''}>`) },
+      { h: 'Parent', sort: 'parent_name', f: (r) => `<a href="#/parents/${r.parent_id}">${esc(r.parent_name)}</a>` },
+      { h: 'Fees', sort: 'fees', sortVal: (r) => r.items.map((i) => i.description).join(', '), f: (r) => r.items.map((i) => (i.billing_type === 'hourly'
+          ? `<div class="muted" style="font-size:12.5px;margin:3px 0">${esc(i.description.replace(/ - [\d.]+ hrs? @.*$/, ''))} — <input class="inp hrs" type="number" step="0.5" min="0" max="744" style="width:84px;padding:3px 6px" data-enr="${i.enrolment_id}" data-rate="${i.unit_price}" data-p="${r.parent_id}" value="${esc(savedHours.get(String(i.enrolment_id)) ?? '')}" placeholder="hours" ${r.already_billed ? 'disabled' : ''}> hrs × ${money(i.unit_price)}</div>`
+          : `<div class="muted" style="font-size:12.5px">${esc(i.description)} — ${money(i.unit_price)}</div>`)).join('') },
+      { h: 'Total', cls: 'r', sort: 'total', sortVal: liveParentTotal, f: (r) => `<b data-tot="${r.parent_id}">${money(liveParentTotal(r))}</b>` },
+      { h: 'Status', sort: 'already_billed', sortVal: (r) => (r.already_billed ? 'Already billed' : 'To bill'), f: (r) => (r.already_billed ? '<span class="badge paid">Already billed</span>' : '<span class="badge unpaid">To bill</span>') },
+    ], data.parents, {
+      state: sort,
+      empty: 'No active enrolments for this month. Add subjects to students first.',
+      foot: data.parents.length ? `<tr><td></td><td colspan="2">${pending.length} to bill · ${data.parents.length - pending.length} already billed</td><td class="r" id="grandTot">${money(pending.reduce((s, r) => s + r.total, 0))}</td><td></td></tr>` : '',
+      beforeRender: () => {
+        $$('.pick').forEach((c) => savedChecks.set(c.dataset.id, c.checked));
+        $$('.hrs').forEach((i) => savedHours.set(i.dataset.enr, i.value));
+      },
+      onRender: () => {
+        $$('.pick').forEach((c) => { c.onchange = () => savedChecks.set(c.dataset.id, c.checked); });
+        $$('.hrs').forEach((i) => { i.oninput = recalc; });
+        recalc();
+      },
+    });
     $('#genBtn').disabled = !pending.length;
     $('#genBtn').textContent = pending.length ? `Generate ${pending.length} invoice${pending.length > 1 ? 's' : ''}` : 'Nothing to generate';
   };
